@@ -944,7 +944,7 @@ final class EngineEnvironment: LocalAgentEnvironment {
         return nil
     }
 
-    var cache = LocalAgentCacheSettings(keepMedia: ["private": Int32.max, "groups": 7 * 24 * 60 * 60, "channels": 24 * 60 * 60, "stories": Int32.max], limitGigabytes: 16)
+    var cache = LocalAgentCacheSettings(keepMedia: ["private": Int32.max, "groups": Int32(7 * 24 * 60 * 60), "channels": Int32(24 * 60 * 60), "stories": Int32.max], limitGigabytes: 16)
     var downloads: [String: Any] = ["enabled": true]
 
     func storageUsage(chat: LocalAgentChat?) -> LocalAgentStorageUsage? {

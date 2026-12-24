@@ -1,5 +1,7 @@
 import XCTest
+#if canImport(WebKit)
 import WebKit
+#endif
 @testable import LocalAgent
 
 final class LocalWebWidgetStateTests: LocalAgentTestCase {
@@ -110,6 +112,7 @@ final class LocalWebWidgetStateTests: LocalAgentTestCase {
         XCTAssertTrue(script.contains("Object.defineProperty(window, \"localStorage\""))
     }
 
+    #if canImport(WebKit)
     private final class Recorder: NSObject, WKScriptMessageHandler {
         var ops: [Any] = []
 
@@ -187,4 +190,5 @@ final class LocalWebWidgetStateTests: LocalAgentTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         XCTAssertTrue(second.ops.isEmpty, "sessionStorage and refused writes post nothing")
     }
+    #endif
 }

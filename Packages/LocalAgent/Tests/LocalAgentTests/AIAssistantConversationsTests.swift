@@ -1,6 +1,9 @@
 import XCTest
 import ImageDecodeXPC
+import PlatformServices
+#if canImport(ObjectiveC)
 import ImageDecodeServer
+#endif
 @testable import LocalAgent
 
 final class AIAssistantConversationsTests: LocalAgentTestCase {
@@ -23,20 +26,12 @@ final class AIAssistantConversationsTests: LocalAgentTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    #if canImport(ObjectiveC)
     private func prepareImage(_ file: AIAssistantRecord.IncomingFile) throws -> AIAssistantRecord.IncomingFile {
-        let service = ImageDecodeService()
-        service.requiresSandbox = false
-        let listener = NSXPCListener.anonymous()
-        listener.delegate = service
-        listener.resume()
-        defer {
-            service.invalidateAll()
-            listener.invalidate()
-        }
-        let endpoint = listener.endpoint
-        let client = ImageDecodeClient { NSXPCConnection(listenerEndpoint: endpoint) }
-        return try prepareImage(file, client: client)
+        let service = ImageDecodeService.headless()
+        return try prepareImage(file, client: ImageDecodeClient { service })
     }
+    #endif
 
     private func prepareImage(_ file: AIAssistantRecord.IncomingFile, client: ImageDecodeClient) throws -> AIAssistantRecord.IncomingFile {
         let done = expectation(description: "image metadata prepared")
@@ -64,6 +59,7 @@ final class AIAssistantConversationsTests: LocalAgentTestCase {
         }
     }
 
+    #if canImport(ObjectiveC)
     func testAgentFilesBecomeAttachments() throws {
         let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAEklEQVR4nGP4z8DAwMDAAAQYAAkAAf8BBQ0DAAAAAElFTkSuQmCC")!
         XCTAssertNil(AIAssistantRecord.IncomingFile(["name": "x.png", "data": ""]), "empty files are dropped")
@@ -108,11 +104,13 @@ final class AIAssistantConversationsTests: LocalAgentTestCase {
         XCTAssertNil(attachment.height)
         XCTAssertEqual(try Data(contentsOf: history.attachmentURL(attachment)), data)
     }
+    #endif
 
     func testUnavailableImageServiceDoesNotDecodeInTheCaller() throws {
         let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAEklEQVR4nGP4z8DAwMDAAAQYAAkAAf8BBQ0DAAAAAElFTkSuQmCC")!
         let incoming = AIAssistantRecord.IncomingFile(name: "dog.png", mimeType: "image/png", data: png)
-        let prepared = try prepareImage(incoming, client: ImageDecodeClient { nil })
+        let service = IsolatedTransport(helper: .imageDecode, backend: HeadlessIsolatedHelpers())
+        let prepared = try prepareImage(incoming, client: ImageDecodeClient { service })
         XCTAssertFalse(prepared.needsImageMetadata)
         XCTAssertNil(prepared.pixelSize)
         let history = AIAssistantHistory(directory: directory)

@@ -1,9 +1,12 @@
 import XCTest
+#if canImport(WebKit)
 import WebKit
+#endif
 @testable import LocalAgent
 
 @available(macOS 11.0, *)
 final class LocalAgentMiniAppScriptTests: LocalAgentTestCase {
+    #if canImport(WebKit)
     private static let page = """
     <html><head><title>Shop</title><style>
     #list { height: 100px; overflow-y: auto; } .row { height: 60px; } .card { cursor: pointer; }
@@ -159,6 +162,8 @@ final class LocalAgentMiniAppScriptTests: LocalAgentTestCase {
         XCTAssertEqual(json(value)["title"] as? String, "Shop")
         XCTAssertEqual(json(value)["events"] as? Int, 0)
     }
+
+    #endif
 
     func testSensitiveLabels() {
         XCTAssertTrue(LocalAgentActionDispatcher.isSensitiveMiniAppLabel("Pay 5 TON"))

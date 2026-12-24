@@ -1836,7 +1836,7 @@ final class LocalAgentAppHookEventTests: LocalAgentTestCase {
 final class LocalAgentLoomTests: LocalAgentTestCase {
     private func loadCheckoutCatalog() {
         LocalAgentCatalog.reset()
-        LocalAgentCatalog.refresh(now: CFAbsoluteTimeGetCurrent(), url: { LocalAgentCatalog.catalogURL(dictator: nil) })
+        LocalAgentCatalog.refresh(now: Date().timeIntervalSinceReferenceDate, url: { LocalAgentCatalog.catalogURL(dictator: nil) })
     }
 
     private func withLoomHook(_ body: () throws -> Void) rethrows {
