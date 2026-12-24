@@ -1,4 +1,6 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import XCTest
 import Postbox
 import TelegramCore
@@ -704,18 +706,23 @@ final class AIAssistantWidgetPagesTests: LocalAgentTestCase {
     }
 
     func testMediaAndWidgetNamesKeepTheExistingDigestEncoding() {
-        guard #available(macOS 10.15, *) else { return }
-
         let html = String(repeating: "<p>Cafe\u{301} and 🧪</p>", count: 100)
         let bytes = Data(html.utf8)
-        let inputs = [Data(), Data([0, 1, 16, 254, 255]), bytes, bytes.dropFirst()]
-        for input in inputs {
-            let expected = SHA256.hash(data: input).map { String(format: "%02x", $0) }.joined()
+        let digests: [(Data, String)] = [
+            (Data(), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+            (Data([0, 1, 16, 254, 255]), "6e43f508fa9afea3cea2dd15b5bb6435c52d5dd3d060e32522ba312e9356e146"),
+            (bytes, "e778370363732f1a97680b2caad7472c018caca9aa9c09dcf37348cc9974f289"),
+            (bytes.dropFirst(), "7c6fae86bce374e40c82db5a798d3cebaed34e94a3df5d8e9760bc0f83be0ef5"),
+        ]
+        for (input, expected) in digests {
             XCTAssertEqual(AIAssistantHistory.mediaDigest(input), expected)
+            #if canImport(CryptoKit)
+            if #available(macOS 10.15, *) {
+                XCTAssertEqual(SHA256.hash(data: input).map { String(format: "%02x", $0) }.joined(), expected)
+            }
+            #endif
         }
-
-        let expected = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-        XCTAssertEqual(AIAssistantWidgetPages.name(html), expected)
+        XCTAssertEqual(AIAssistantWidgetPages.name(html), digests[2].1)
     }
 
     func testMixedHistoryKeepsInlinePagesWhenThePageFolderIsUnavailable() throws {

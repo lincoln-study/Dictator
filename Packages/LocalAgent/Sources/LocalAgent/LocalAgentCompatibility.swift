@@ -1,6 +1,5 @@
 import Foundation
-import CoreServices
-import UniformTypeIdentifiers
+import PlatformServices
 
 enum LocalAgentCompatibility {
     static var jsonWritingOptions: JSONSerialization.WritingOptions {
@@ -12,14 +11,22 @@ enum LocalAgentCompatibility {
     }
 
     static func mimeType(for name: String) -> String {
-        let fileExtension = (name as NSString).pathExtension
-        if #available(macOS 11.0, *) {
-            return UTType(filenameExtension: fileExtension)?.preferredMIMEType ?? "application/octet-stream"
-        }
-        guard let identifier = UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension, fileExtension as CFString, nil)?.takeRetainedValue(),
-              let mimeType = UTTypeCopyPreferredTagWithClass(identifier, kUTTagClassMIMEType)?.takeRetainedValue() else {
-            return "application/octet-stream"
-        }
-        return mimeType as String
+        return Platform.current.filePanels.mimeType(forExtension: (name as NSString).pathExtension) ?? "application/octet-stream"
     }
+
+    static var groupFolder: URL? {
+        #if canImport(Darwin)
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: LocalAgentClient.appGroup)
+        #else
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent(LocalAgentClient.appGroup, isDirectory: true)
+        #endif
+    }
+}
+
+extension NSNumber {
+    #if canImport(CoreGraphics)
+    var isBoolean: Bool { CFGetTypeID(self) == CFBooleanGetTypeID() }
+    #else
+    var isBoolean: Bool { ["c", "B"].contains(String(cString: objCType)) }
+    #endif
 }

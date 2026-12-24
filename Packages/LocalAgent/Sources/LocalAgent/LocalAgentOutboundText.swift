@@ -1,11 +1,10 @@
 import Foundation
 import Localization
 import TelegramLinks
+import TextDetection
 
 enum LocalAgentOutboundText {
     static let previewScanLimit = 4096
-
-    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     static func inlineBotAddress(in text: String) -> String? {
         let trimmed = text.drop { $0.isWhitespace || $0.isNewline }
@@ -34,11 +33,42 @@ enum LocalAgentOutboundText {
 
     static func containsLink(_ text: String) -> Bool {
         let scanned = String(text.prefix(previewScanLimit))
-        guard let linkDetector else {
-            return scanned.contains("://") || scanned.lowercased().contains("www.")
+        #if !canImport(Darwin)
+        guard !namesHost(scanned) else {
+            return true
         }
-        return linkDetector.matches(in: scanned, options: [], range: NSRange(location: 0, length: scanned.utf16.count)).contains { $0.url?.scheme?.lowercased() != "mailto" }
+        #endif
+        return TextDetector.matches(in: scanned, links: true, phoneNumbers: false).contains { $0.url?.lowercased().hasPrefix("mailto:") != true }
     }
+
+    #if !canImport(Darwin)
+    private static func namesHost(_ text: String) -> Bool {
+        return text.lowercased().unicodeScalars.split(whereSeparator: { $0.properties.isWhitespace }).contains { word in
+            word.contains("://".unicodeScalars) || word.contains("www.".unicodeScalars) || word.split(whereSeparator: { !isHostScalar($0) }).contains { host in
+                let isMail = word[..<host.startIndex].last == "@", rest = word[host.endIndex...]
+                let goesOn = rest.first == "/" || ["?", "#", ":"].contains(rest.first) && rest.contains { $0 != "." && isHostScalar($0) }
+                return host.split(separator: ".", omittingEmptySubsequences: false).split(whereSeparator: { $0.isEmpty }).contains { labels in
+                    guard labels.count > 1, let last = labels.last else {
+                        return false
+                    }
+                    if last.count > 1, last.first?.properties.isAlphabetic == true {
+                        return goesOn || !isMail && rest.first != "@" && labels.dropLast(2).joined().count > 2
+                    }
+                    return (goesOn || isMail) && labels.count == 4 && labels.joined().allSatisfy { ("0" ... "9").contains($0) }
+                }
+            }
+        }
+    }
+
+    private static func isHostScalar(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar {
+        case "a" ... "z", "0" ... "9", "-", "_", ".", "~", "\u{200c}", "\u{200d}", "\u{2010}" ... "\u{2015}":
+            return true
+        default:
+            return scalar.value >= 0xc0 && !(0x2000 ... 0x206f).contains(scalar.value)
+        }
+    }
+    #endif
 
     static func withoutMarkdownMarks(_ text: String) -> String {
         return String(text.filter { !"*_~`|\\".contains($0) })

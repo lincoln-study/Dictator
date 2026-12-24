@@ -335,7 +335,7 @@ extension TelegramAgentEnvironment {
         }
         switch result {
         case let .joined(peer)?:
-            return .success(["joined": peer.map { chat(from: $0._asPeer()).json } ?? true])
+            return .success(["joined": peer.map { chat(from: $0._asPeer()).json as [String: Any] } ?? true])
         case .webView?:
             return .failure(.failed(L.localAgent.engineServiceInviteNeedsConfirmation))
         case nil:

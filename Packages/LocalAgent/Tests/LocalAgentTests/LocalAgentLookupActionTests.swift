@@ -154,6 +154,8 @@ final class LocalAgentLookupActionTests: LocalAgentTestCase {
         environment.collectible?.url = "javascript:alert(1)"
         XCTAssertNil(try perform("collectible_info", ["phone": "+88801234567"])["fragment_url"])
         XCTAssertEqual(LocalAgentActionDispatcher.moneyJSON(500, currency: "jpy")["amount"] as? Double, 500)
+        XCTAssertEqual(LocalAgentActionDispatcher.moneyJSON(1_500_000, currency: "IDR")["amount"] as? Double, 15_000)
+        XCTAssertEqual(LocalAgentActionDispatcher.moneyJSON(2_500_000_000, currency: "TON")["amount"] as? Double, 2.5)
 
         refused("collectible_info", [:])
         refused("collectible_info", ["username": "@durov", "phone": "+88801234567"])

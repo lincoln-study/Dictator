@@ -1,5 +1,7 @@
 import XCTest
+#if canImport(Darwin)
 import CommonCrypto
+#endif
 @testable import LocalAgent
 
 final class AIAssistantLockReviewTests: LocalAgentTestCase {
@@ -24,6 +26,7 @@ final class AIAssistantLockReviewTests: LocalAgentTestCase {
         }
     }
 
+    #if canImport(Darwin)
     private func hmac(_ data: Data, key: Data) -> Data {
         var result = Data(count: Int(CC_SHA256_DIGEST_LENGTH))
         result.withUnsafeMutableBytes { output in
@@ -56,6 +59,12 @@ final class AIAssistantLockReviewTests: LocalAgentTestCase {
         let payload = Data("TGASSISTENC000001".utf8) + iv + output
         return payload + hmac(payload, key: hmac(Data("authentication".utf8), key: fileKey))
     }
+    #else
+    private func legacySealed(_ plain: Data, namespace: String) -> Data {
+        XCTAssertEqual(plain, Data("existing".utf8))
+        return Data(base64Encoded: "VEdBU1NJU1RFTkMwMDAwMDEHBwcHBwcHBwcHBwcHBwcHNmxWFEkPX9A6NuA0yE92hlJiSdF1UEMB52T4Yi5BQX/jjijCbxON7nUo/zsmhbaU") ?? Data()
+    }
+    #endif
 
     func testPlaintextPlantedAfterMigrationIsRefusedAndKept() throws {
         let conversation = directory.appendingPathComponent("conversation")
@@ -91,6 +100,7 @@ final class AIAssistantLockReviewTests: LocalAgentTestCase {
     }
 
     func testCurrentFormatReadsWithoutRewritingAndTheBackgroundPassUpgradesIt() throws {
+        AIAssistantEncryptedStorage.waitForMigrations()
         let folder = directory.appendingPathComponent("account-7/ai-assistant")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("history.json")

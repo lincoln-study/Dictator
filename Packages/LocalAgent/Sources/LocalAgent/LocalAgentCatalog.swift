@@ -1,4 +1,5 @@
 import Foundation
+import PlatformServices
 import SwiftSignalKit
 import TelegramCore
 import TelegramContext

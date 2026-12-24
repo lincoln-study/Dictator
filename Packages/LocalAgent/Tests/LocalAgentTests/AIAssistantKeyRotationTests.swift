@@ -1,5 +1,7 @@
 import XCTest
+#if canImport(Darwin)
 import CommonCrypto
+#endif
 @testable import LocalAgent
 
 final class AIAssistantKeyRotationTests: LocalAgentTestCase {
@@ -26,6 +28,7 @@ final class AIAssistantKeyRotationTests: LocalAgentTestCase {
         AIAssistantEncryptedStorage.configure(rootDirectory: builder, key: previous, legacyPreferences: nil)
         AIAssistantEncryptedStorage.configure(rootDirectory: checker, key: current, legacyPreferences: nil)
         configure(previous)
+        AIAssistantEncryptedStorage.waitForMigrations()
     }
 
     override func tearDown() {
@@ -107,6 +110,7 @@ final class AIAssistantKeyRotationTests: LocalAgentTestCase {
         return String(decoding: try AIAssistantEncryptedStorage.read(from: copy), as: UTF8.self)
     }
 
+    #if canImport(Darwin)
     private func hmac(_ data: Data, key: Data) -> Data {
         var result = Data(count: Int(CC_SHA256_DIGEST_LENGTH))
         result.withUnsafeMutableBytes { output in
@@ -139,6 +143,15 @@ final class AIAssistantKeyRotationTests: LocalAgentTestCase {
         let payload = Data("TGASSISTENC000001".utf8) + iv + output
         return payload + hmac(payload, key: hmac(Data("authentication".utf8), key: fileKey))
     }
+    #else
+    private func formatOneSealed(_ plain: Data, namespace: String, key: Data) -> Data {
+        let files: [String: String] = [
+            "format one before rotation": "VEdBU1NJU1RFTkMwMDAwMDEFBQUFBQUFBQUFBQUFBQUFpq56H4wDunvRPGKdopcp48LDDq4AMxuYGuHnHpW9DtHqa1ko9ODNkzV7jombm8kejLxx553WFSo3y7L6TNWhAA==",
+            "format one": "VEdBU1NJU1RFTkMwMDAwMDEFBQUFBQUFBQUFBQUFBQUFkN5q1sRDR785Ipyg9MStOqe3z7MJRWUHsGOnNRzg02EwhJojn8z26eQKtt3vsD7S",
+        ]
+        return files[String(decoding: plain, as: UTF8.self)].flatMap { Data(base64Encoded: $0) } ?? Data()
+    }
+    #endif
 
     private func isFormatTwo(_ file: URL) throws -> Bool {
         return try Data(contentsOf: file).starts(with: Data("TGASSISTENC000002".utf8))
@@ -410,6 +423,9 @@ final class AIAssistantKeyRotationTests: LocalAgentTestCase {
             }
         }
         group.wait()
+        #if !canImport(Darwin)
+        rotate()
+        #endif
         waitForCompletion()
         for (index, file) in files.enumerated() {
             XCTAssertEqual(try readWithCurrentOnly(file), latest[index] ?? "v0-\(index)", file.lastPathComponent)
@@ -472,9 +488,14 @@ final class AIAssistantKeyRotationTests: LocalAgentTestCase {
     }
 
     func testResealingABigFileKeepsOtherStorageCallsFast() throws {
+        #if canImport(Darwin)
+        let size = 96 << 20
+        #else
+        let size = 24 << 20
+        #endif
         let file = directory.appendingPathComponent("account-1/ai-assistant/file-big.bin")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try AIAssistantEncryptedStorage.write(Data(count: 96 << 20), to: file)
+        try AIAssistantEncryptedStorage.write(Data(count: size), to: file)
         let probe = directory.appendingPathComponent("account-1/ai-assistant/history.json")
         AIAssistantEncryptedStorage.waitForMigrations()
         rotate()

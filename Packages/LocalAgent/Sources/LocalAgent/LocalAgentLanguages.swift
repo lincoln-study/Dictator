@@ -1,5 +1,5 @@
 import Foundation
-import Carbon
+import PlatformServices
 
 public enum LocalAgentLanguages {
     private static let aliases: [String: String] = ["nb": "no", "iw": "he", "fil": "tl", "jv": "jw"]
@@ -31,33 +31,10 @@ public enum LocalAgentLanguages {
             defer { cacheLock.unlock() }
             return cachedKeyboards
         }
-        let result = readKeyboardLanguages()
+        let result = Platform.current.input.typingLanguages
         cacheLock.lock()
         cachedKeyboards = result
         cacheLock.unlock()
         return result
-    }
-
-    private static func readKeyboardLanguages() -> [String] {
-        guard let list = TISCreateInputSourceList(nil, false)?.takeRetainedValue() as? [TISInputSource] else {
-            return []
-        }
-        var result: [String] = []
-        for source in list {
-            guard let category = property(source, kTISPropertyInputSourceCategory) as? String, category == (kTISCategoryKeyboardInputSource as String) else {
-                continue
-            }
-            if let languages = property(source, kTISPropertyInputSourceLanguages) as? [String], let first = languages.first {
-                result.append(first)
-            }
-        }
-        return result
-    }
-
-    private static func property(_ source: TISInputSource, _ key: CFString) -> AnyObject? {
-        guard let pointer = TISGetInputSourceProperty(source, key) else {
-            return nil
-        }
-        return Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue()
     }
 }

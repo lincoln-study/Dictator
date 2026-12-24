@@ -79,6 +79,16 @@ final class AIAssistantDamagedStorageTests: LocalAgentTestCase {
         XCTAssertEqual(names("history.damaged-").count, 1)
     }
 
+    func testACopyKeptAsideHasTheDateOfItsOriginal() throws {
+        let file = directory.appendingPathComponent("history.json"), date = Date(timeIntervalSince1970: 1_000_000_000)
+        try Data("[]".utf8).writeAssistantFixture(to: file)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        let copy = try XCTUnwrap(AIAssistantDamagedFile.setAside(file, keepingOriginal: true))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: copy.path)[.modificationDate] as? Date, date)
+        XCTAssertEqual(AIAssistantDamagedFile.setAside(file, keepingOriginal: true), copy)
+        XCTAssertEqual(names("history.damaged-"), [copy.lastPathComponent])
+    }
+
     func testADamagedHistoryFileIsKeptAsideNotOverwritten() throws {
         let garbage = Data("{\"this is\": not a history".utf8)
         try garbage.writeAssistantFixture(to: directory.appendingPathComponent("history.json"))

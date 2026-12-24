@@ -1,7 +1,6 @@
+import ContentDigest
 import ImageDecodeXPC
 import Foundation
-import CommonCrypto
-import CryptoKit
 import ImageIO
 import AVFoundation
 import Localization
@@ -255,7 +254,7 @@ public struct AIAssistantRecord: Codable, Equatable {
         static let scalarsPerCharacter = 8
 
         public static func agentId(_ value: Any?) -> Int? {
-            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else {
+            guard let number = value as? NSNumber, !number.isBoolean else {
                 return nil
             }
             let double = number.doubleValue
@@ -1156,31 +1155,7 @@ public final class AIAssistantHistory {
     }
 
     public static func mediaDigest(_ data: Data) -> String {
-        if #available(macOS 10.15, *) {
-            return mediaDigestHex(SHA256.hash(data: data))
-        }
-        var context = CC_SHA256_CTX()
-        CC_SHA256_Init(&context)
-        for offset in stride(from: 0, to: data.count, by: 65536) {
-            let start = data.startIndex + offset
-            let chunk = Array(data[start ..< min(start + 65536, data.endIndex)])
-            CC_SHA256_Update(&context, chunk, CC_LONG(chunk.count))
-        }
-        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
-        CC_SHA256_Final(&digest, &context)
-        return mediaDigestHex(digest)
-    }
-
-    private static let mediaDigestDigits = Array("0123456789abcdef".utf8)
-
-    private static func mediaDigestHex<Bytes: Sequence>(_ digest: Bytes) -> String where Bytes.Element == UInt8 {
-        var encoded: [UInt8] = []
-        encoded.reserveCapacity(Int(CC_SHA256_DIGEST_LENGTH) * 2)
-        for byte in digest {
-            encoded.append(mediaDigestDigits[Int(byte >> 4)])
-            encoded.append(mediaDigestDigits[Int(byte & 0x0f)])
-        }
-        return String(decoding: encoded, as: UTF8.self)
+        return SHA256Digest.hexadecimal(SHA256Digest.hash(data))
     }
 
     private static func mediaName() -> String {

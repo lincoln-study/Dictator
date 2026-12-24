@@ -3,6 +3,7 @@ import Foundation
 import DocumentXPC
 import Postbox
 import TelegramCore
+import TextDetection
 @testable import LocalAgent
 
 private struct MarkdownRandom {
@@ -81,7 +82,7 @@ private enum MarkdownCorpus {
         "\n| a | b |\n|---|---|\n| 1 | 2 |\n", "$x^2$", "\\(a\\)", "$$", "\n```python\nprint('hi')\n```\n", "\n```\nplain\n```", "    indented"
     ]
 
-    static let inline: [String] = pieces.filter { !$0.contains("\n") }
+    static let inline: [String] = pieces.filter { !$0.contains(Character("\n")) }
 
     static func generated(seed: UInt64 = 0x5EED_2026_1111, count: Int = 420) -> [String] {
         var random = MarkdownRandom(state: seed)
@@ -336,7 +337,12 @@ final class AIAssistantMarkdownCorpusTests: LocalAgentTestCase {
     }
 
     func testGeneratedCorpusKeepsItsOutput() throws {
+        #if canImport(Darwin)
         let detector = try NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        let detected = { (text: String) in detector.matches(in: text, options: [], range: NSRange(location: 0, length: (text as NSString).length)).map { $0.range.location ..< $0.range.location + $0.range.length } }
+        #else
+        let detected = { (text: String) in TextDetector.matches(in: text, links: true, phoneNumbers: false).map(\.range) }
+        #endif
         let inputs = MarkdownCorpus.all()
         XCTAssertGreaterThanOrEqual(inputs.count, 500)
         var digests: [Bool: (plain: UInt64, fenced: UInt64)] = [:]
@@ -356,7 +362,7 @@ final class AIAssistantMarkdownCorpusTests: LocalAgentTestCase {
                 }
                 XCTAssertLessThanOrEqual(length, (input as NSString).length, input)
                 let marked = parsed.entities.filter { $0.type != .Url }.map(\.range)
-                let links = detector.matches(in: parsed.text, options: [], range: NSRange(location: 0, length: length)).map { $0.range.location ..< $0.range.location + $0.range.length }
+                let links = detected(parsed.text)
                 XCTAssertEqual(parsed.entities.filter { $0.type == .Url }.map(\.range), links.filter { link in !marked.contains(where: { $0.overlaps(link) }) }, input)
                 if input.contains("```") {
                     fenced.append(MarkdownCorpus.describe(input, links: false, display: display))
@@ -506,6 +512,7 @@ final class AIAssistantMarkdownCorpusTests: LocalAgentTestCase {
             sink += AIAssistantMarkdown.parse(brackets).entities.count
         })
         let text = AIAssistantMarkdown.parse(reply).text
+        #if canImport(Darwin)
         line("NSDataDetector create", time(30) {
             sink += (try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)) == nil ? 0 : 1
         })
@@ -514,6 +521,7 @@ final class AIAssistantMarkdownCorpusTests: LocalAgentTestCase {
                 sink += detector.matches(in: text, options: [], range: NSRange(location: 0, length: (text as NSString).length)).count
             })
         }
+        #endif
         XCTAssertGreaterThan(sink, 0)
     }
 }

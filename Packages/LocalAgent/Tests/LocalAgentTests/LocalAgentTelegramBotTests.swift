@@ -309,14 +309,7 @@ final class LocalAgentTelegramBotSourceTests: LocalAgentTestCase {
         wait(for: [fetched], timeout: 3)
 
         fetched = expectation(description: "socket")
-        let server = socket(AF_UNIX, SOCK_STREAM, 0)
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        withUnsafeMutableBytes(of: &address.sun_path) { raw in
-            raw.copyBytes(from: path.utf8)
-            raw[path.utf8.count] = 0
-        }
-        XCTAssertEqual(withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(server, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }, 0)
+        let server = TestSocket.bound(to: path)
         defer {
             close(server)
             unlink(path)

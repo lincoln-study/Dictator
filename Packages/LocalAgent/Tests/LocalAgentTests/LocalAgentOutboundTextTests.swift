@@ -29,6 +29,20 @@ final class LocalAgentOutboundTextTests: LocalAgentTestCase {
         XCTAssertFalse(LocalAgentOutboundText.containsLink("Running late, see you at 5"))
     }
 
+    #if !canImport(Darwin)
+    func testAHostWithAnUnknownEndingCountsAsALink() {
+        for link in ["evil.museum/a", "secret.evil.museum", "see (Evil.Museum?d=secret)", "evil.museum:8080", "evil.museum#secret", "1.2.3.4/a", "me@evil.museum/a", "evil.museum./a", "bücher.游戏/a", "gopher://host", "www.host", "evil.museum?..secret", "s.e.c.r.e.t.evil.museum", "me@1.2.3.4"] {
+            XCTAssertTrue(LocalAgentOutboundText.containsLink(link), link)
+        }
+        for link in ["evil.museum/\u{301}?d=secret", "1.2.3.4/\u{301}secret", "😀.ws/secret", "secret😀.evil.museum", "secret-\u{301}.evil.museum", "secret~.evil.museum", "secret_.evil.museum", "secret\u{2014}.evil.museum", "secret\u{200d}.evil.museum", "https://\u{301}evil"] {
+            XCTAssertTrue(LocalAgentOutboundText.containsLink(link), link)
+        }
+        for text in ["notes.txt", "Is it in notes.txt?", "in notes.txt: see", "Mr.Smith, e.g. 3.14 or 1.2.3.4", "version 1.2.3", "write to me@mail.host.museum", "and/or", "a.b/c", "a.b.c.d/x", "24.12/25.12", "...", "wait...what", "Where is notes.txt?..", "john.a.smith@example.com", "J.K.Rowling", "J.R.R.Tolkien", "А.С.Пушкин", "well...maybe...yes", "well….maybe.yes"] {
+            XCTAssertFalse(LocalAgentOutboundText.containsLink(text), text)
+        }
+    }
+    #endif
+
     func testADraftThatWouldAskAnUnnamedBotAsksEvenInSavedMessagesAndDeclineAppliesNothing() throws {
         let (dispatcher, environment) = makeDispatcher(approve: false)
         XCTAssertEqual(dispatcher.perform(action: "draft_message", params: ["chat": "9", "text": "@somebot CANARY"].merging(tainted) { $1 }).failureValue, .declined)

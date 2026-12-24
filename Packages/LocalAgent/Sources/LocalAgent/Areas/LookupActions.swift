@@ -1,3 +1,4 @@
+import CurrencyFormat
 import Foundation
 import Postbox
 import SwiftSignalKit
@@ -366,16 +367,7 @@ extension LocalAgentActionDispatcher {
 
     static func moneyJSON(_ amount: Int64, currency: String) -> [String: Any] {
         let code = currency.uppercased()
-        let digits: Int
-        if code == "TON" {
-            digits = 9
-        } else {
-            let formatter = NumberFormatter()
-            formatter.numberStyle = .currency
-            formatter.currencyCode = code
-            digits = min(max(formatter.maximumFractionDigits, 0), 4)
-        }
-        let value = NSDecimalNumber(value: amount).multiplying(byPowerOf10: Int16(-digits))
+        let value = NSDecimalNumber(value: amount).multiplying(byPowerOf10: Int16(-currencyDecimalDigits(code)))
         return ["amount": value.doubleValue, "currency": code]
     }
 }

@@ -20,7 +20,7 @@ final class LocalAgentFileTransferTests: LocalAgentTestCase {
 
     private func bytes(_ count: Int, seed: UInt8 = 3) -> Data {
         var data = Data(count: count)
-        data.withUnsafeMutableBytes { raw in
+        data.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
             for index in 0 ..< count {
                 raw[index] = UInt8(truncatingIfNeeded: index &* 13 &+ Int(seed))
             }
@@ -45,13 +45,43 @@ final class LocalAgentFileTransferTests: LocalAgentTestCase {
         var info = stat()
         XCTAssertEqual(stat(path.path, &info), 0)
         XCTAssertEqual(info.st_mode & 0o777, 0o600)
+        #if canImport(Darwin)
         XCTAssertEqual(try folder.url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        #endif
         let onDisk = try Data(contentsOf: path)
         XCTAssertEqual(onDisk.count, data.count)
         XCTAssertNotEqual(onDisk.prefix(4096), data.prefix(4096), "decrypted media never lies on disk")
         XCTAssertEqual(try folder.data(ref, limit: LocalAgentTransferRef.maximumBytes).get(), data)
         XCTAssertEqual(files(), [])
         XCTAssertEqual(folder.data(ref, limit: LocalAgentTransferRef.maximumBytes), .failure(.missing))
+    }
+
+    #if !canImport(Darwin)
+    func testATransferMakesTheFoldersAboveItToo() throws {
+        let deep = LocalAgentTransferFolder(url: root.appendingPathComponent("share/group/transfer", isDirectory: true)), data = bytes(100)
+        let ref = try XCTUnwrap(deep.write(LocalAgentPayload(data: data)))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: deep.url.deletingLastPathComponent().path)[.posixPermissions] as? Int, 0o700)
+        XCTAssertEqual(try deep.data(ref, limit: 100).get(), data)
+    }
+    #endif
+
+    func testPiecesOfEverySizeGiveTheBytesOfOpenSSL() throws {
+        let data = Data((0 ..< 5000).map { UInt8(truncatingIfNeeded: $0 * 31 + ($0 >> 8)) }), key = Data(0 ..< 32)
+        let vectors: [(Data, String)] = [
+            (Data(100 ..< 116), "583f61203c512eaea5879b51a02c9dfd562bff9cf37a877d2f6598f28d6e5db3"),
+            (Data(100 ..< 108) + Data(repeating: 0xff, count: 7) + Data([0xf0]), "6a4276afcee55b98aa9623702b24b55b2c8e6f9fc31104b087c83166751c0829"),
+            (Data(repeating: 0xff, count: 16), "133fc928b38da4dc417a12f4a1a077b6ec3866860132017b435f9a9a8720a3f6"),
+        ]
+        for (iv, digest) in vectors {
+            for size in [1, 15, 16, 17, 256, 257, 4096, 5000] {
+                let cipher = try XCTUnwrap(LocalAgentTransferCipher(key: key, iv: iv))
+                var sealed = Data()
+                for start in stride(from: 0, to: data.count, by: size) {
+                    sealed += try XCTUnwrap(Data(data[start ..< min(start + size, data.count)]).withUnsafeBytes(cipher.apply))
+                }
+                XCTAssertEqual(AIAssistantHistory.mediaDigest(sealed), digest, "pieces of \(size) bytes")
+            }
+        }
     }
 
     func testWrongKeyFailsTheHash() throws {

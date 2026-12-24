@@ -1,4 +1,4 @@
-import CryptoKit
+import ContentDigest
 import Foundation
 
 public struct AIAgentAuditEntry: Codable, Equatable {
@@ -106,13 +106,12 @@ public final class AIAgentAuditLog {
     private func checkPrefix(in data: Data) -> (verified: Int, digest: Data?) {
         guard #available(macOS 10.15, *) else { return (0, nil) }
         guard let checkedPrefix, checkedPrefix.bytes <= data.count else {
-            return (0, Data(SHA256.hash(data: data)))
+            return (0, Data(SHA256Digest.hash(data)))
         }
-        var hash = SHA256()
-        hash.update(data: data.prefix(checkedPrefix.bytes))
-        let checkpoint = hash
-        let matches = Data(checkpoint.finalize()) == checkedPrefix.digest
-        hash.update(data: data.dropFirst(checkedPrefix.bytes))
+        var hash = SHA256Digest()
+        hash.update(data.prefix(checkedPrefix.bytes))
+        let matches = Data(hash.finalize()) == checkedPrefix.digest
+        hash.update(data.dropFirst(checkedPrefix.bytes))
         return (matches ? checkedPrefix.bytes : 0, Data(hash.finalize()))
     }
 

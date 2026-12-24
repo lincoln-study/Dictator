@@ -1,6 +1,7 @@
 import Foundation
 import Postbox
 import TelegramCore
+import TextDetection
 
 public enum AIAssistantMarkdown {
     public static func parse(_ input: String, display: Bool = false, arriving: Bool = true) -> (text: String, entities: [MessageTextEntity]) {
@@ -126,26 +127,24 @@ public enum AIAssistantMarkdown {
         }
 
         let text = String(utf16CodeUnits: out, count: out.count)
-        if let detector = linkDetector {
-            let taken = entities.map(\.range)
-            let lastBreak = display && arriving ? out.lastIndex(where: { $0 == closeParen || $0 == newline }) ?? -1 : -1
-            for match in detector.matches(in: text, options: [], range: NSRange(location: 0, length: out.count)) {
-                let range = match.range.location ..< match.range.location + match.range.length
-                if display {
-                    if arriving && (isUnfinishedAppLinkTarget(out, range, lastBreak: lastBreak) || (range.upperBound == out.count && isAppAddress(out, range))) {
-                        continue
-                    }
-                    let written = String(utf16CodeUnits: Array(out[range]), count: range.count)
-                    if isHiddenAppLink(written) {
-                        if !overlaps(taken, range), endsAtBoundary(out, range), let type = writtenPeerLink(written) {
-                            entities.append(MessageTextEntity(range: range, type: type))
-                        }
-                        continue
-                    }
+        let taken = entities.map(\.range)
+        let lastBreak = display && arriving ? out.lastIndex(where: { $0 == closeParen || $0 == newline }) ?? -1 : -1
+        for match in TextDetector.matches(in: text, links: true, phoneNumbers: false) {
+            let range = match.range
+            if display {
+                if arriving && (isUnfinishedAppLinkTarget(out, range, lastBreak: lastBreak) || (range.upperBound == out.count && isAppAddress(out, range))) {
+                    continue
                 }
-                if !overlaps(taken, range) {
-                    entities.append(MessageTextEntity(range: range, type: .Url))
+                let written = String(utf16CodeUnits: Array(out[range]), count: range.count)
+                if isHiddenAppLink(written) {
+                    if !overlaps(taken, range), endsAtBoundary(out, range), let type = writtenPeerLink(written) {
+                        entities.append(MessageTextEntity(range: range, type: type))
+                    }
+                    continue
                 }
+            }
+            if !overlaps(taken, range) {
+                entities.append(MessageTextEntity(range: range, type: .Url))
             }
         }
         return (text, entities.sorted { $0.range.lowerBound < $1.range.lowerBound })
@@ -424,8 +423,6 @@ public enum AIAssistantMarkdown {
     private static func isBareUrl(_ text: String) -> Bool {
         return (text.hasPrefix("http://") || text.hasPrefix("https://")) && text.count > 8 && !text.contains(where: { $0.isWhitespace })
     }
-
-    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     private static let newline: UInt16 = 10
     private static let tab: UInt16 = 9

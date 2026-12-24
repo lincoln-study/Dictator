@@ -1,6 +1,6 @@
-import CryptoKit
+import ContentDigest
 import Foundation
-import Network
+import PlatformServices
 import Postbox
 import SwiftSignalKit
 import TelegramCore
@@ -97,10 +97,10 @@ public enum DictatorAssetSignature {
     }
 
     static func verify(_ content: Data, signature: Data, publicKey: Data) -> Bool {
-        guard #available(macOS 10.15, *), let key = try? Curve25519.Signing.PublicKey(rawRepresentation: publicKey) else {
+        guard #available(macOS 10.15, *) else {
             return false
         }
-        return key.isValidSignature(signature, for: content)
+        return Ed25519.isValidSignature(signature, for: content, publicKey: publicKey)
     }
 }
 
@@ -159,7 +159,7 @@ public enum DictatorAssets {
             return nil
         }
         let lines = files.map { "\($0.path)\t\($0.bytes)\t\($0.sha256)" }.sorted().joined(separator: "\n")
-        return SHA256.hash(data: Data(lines.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return SHA256Digest.hexadecimal(Array(SHA256Digest.hash(Data(lines.utf8)).prefix(8)))
     }
 
     static func isDigest(_ value: String) -> Bool {
@@ -207,7 +207,7 @@ public enum DictatorAssets {
         if let home = LocalAgentClient.harnessHomeOverride {
             return URL(fileURLWithPath: home, isDirectory: true).appendingPathComponent("telegram-assets", isDirectory: true)
         }
-        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: LocalAgentClient.appGroup)?
+        return LocalAgentCompatibility.groupFolder?
             .appendingPathComponent("AgentHarness", isDirectory: true)
             .appendingPathComponent("assets", isDirectory: true)
     }
@@ -217,18 +217,18 @@ public enum DictatorAssets {
             return nil
         }
         defer { try? handle.close() }
-        var hasher = SHA256()
+        var hasher = SHA256Digest()
         var more = true
         while more {
             autoreleasepool {
                 if let chunk = try? handle.read(upToCount: 4 * 1024 * 1024), !chunk.isEmpty {
-                    hasher.update(data: chunk)
+                    hasher.update(chunk)
                 } else {
                     more = false
                 }
             }
         }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return SHA256Digest.hexadecimal(hasher.finalize())
     }
 
     static func regularSize(_ url: URL) -> Int64? {
@@ -276,8 +276,12 @@ public enum DictatorAssets {
         while !FileManager.default.fileExists(atPath: probe.path), probe.pathComponents.count > 1 {
             probe = probe.deletingLastPathComponent()
         }
-        guard let values = try? probe.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
-              let available = values.volumeAvailableCapacityForImportantUsage else {
+        #if canImport(Darwin)
+        let capacity = (try? probe.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+        #else
+        let capacity = ((try? FileManager.default.attributesOfFileSystem(forPath: probe.path))?[.systemFreeSize] as? NSNumber)?.int64Value
+        #endif
+        guard let available = capacity else {
             return true
         }
         return available >= bytes * 2 + spareBytes
@@ -780,16 +784,15 @@ final class DictatorNetwork {
     var onChange: (() -> Void)?
     private var metered = false
     private let lock = NSLock()
-    private var monitor: AnyObject?
+    private var observation: PlatformObservation?
 
     init() {
         if #available(macOS 10.15, *) {
-            let monitor = nw_path_monitor_create()
-            nw_path_monitor_set_update_handler(monitor) { [weak self] path in
+            observation = Platform.current.network.observePath(on: DispatchQueue(label: "DictatorNetwork")) { [weak self] path in
                 guard let self else {
                     return
                 }
-                let metered = nw_path_is_expensive(path) || nw_path_is_constrained(path)
+                let metered = path.isMetered
                 self.lock.lock()
                 let changed = self.metered != metered
                 self.metered = metered
@@ -798,9 +801,6 @@ final class DictatorNetwork {
                     self.onChange?()
                 }
             }
-            nw_path_monitor_set_queue(monitor, DispatchQueue(label: "DictatorNetwork"))
-            nw_path_monitor_start(monitor)
-            self.monitor = monitor
         }
     }
 

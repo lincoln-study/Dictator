@@ -65,7 +65,7 @@ public struct LocalAgentTelegramBot: Equatable {
 
     static func int64(_ value: Any?) -> Int64? {
         if let number = value as? NSNumber {
-            guard CFGetTypeID(number) != CFBooleanGetTypeID() else {
+            guard !number.isBoolean else {
                 return nil
             }
             let value = number.int64Value

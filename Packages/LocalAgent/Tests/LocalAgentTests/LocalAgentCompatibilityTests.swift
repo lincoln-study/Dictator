@@ -14,7 +14,11 @@ final class LocalAgentCompatibilityTests: LocalAgentTestCase {
     }
 
     func testFilePreviewsUseTheExpectedMIMETypes() {
-        for (name, mimeType) in [("photo.png", "image/png"), ("photo.jpg", "image/jpeg"), ("report.pdf", "application/pdf"), ("clip.mp4", "video/mp4"), ("file.unknown-t00055", "application/octet-stream"), ("README", "application/octet-stream")] {
+        var types: [(String, String)] = [("file.unknown-t00055", "application/octet-stream"), ("README", "application/octet-stream")]
+        #if canImport(AppKit)
+        types += [("photo.png", "image/png"), ("photo.jpg", "image/jpeg"), ("report.pdf", "application/pdf"), ("clip.mp4", "video/mp4")]
+        #endif
+        for (name, mimeType) in types {
             XCTAssertEqual(LocalAgentCompatibility.mimeType(for: name), mimeType, name)
         }
     }

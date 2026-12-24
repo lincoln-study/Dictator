@@ -305,6 +305,7 @@ final class AIAssistantEncryptedStorageTests: LocalAgentTestCase {
     }
 
     func testBackgroundMigrationIncludesUnopenedAccountsAndLeavesOtherFilesAlone() throws {
+        AIAssistantEncryptedStorage.waitForMigrations()
         let account = directory.appendingPathComponent("account-123")
         let assistant = account.appendingPathComponent("ai-assistant/chat-9")
         try FileManager.default.createDirectory(at: assistant, withIntermediateDirectories: true)

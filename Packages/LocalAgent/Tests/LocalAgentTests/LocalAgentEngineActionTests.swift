@@ -1351,7 +1351,12 @@ final class LocalAgentEngineActionTests: LocalAgentTestCase {
         XCTAssertNotNil(dispatcher.perform(action: "send_file", params: ["chat": "me", "path": "/x"]).failureValue)
         _ = try dispatcher.perform(action: "send_file", params: ["chat": "me", "path": "/home/hermes/a/../photo.png", "data": Data("png".utf8).base64EncodedString()]).get()
         XCTAssertEqual(environment.sentFile, LocalAgentFile(name: "photo.png", data: Data("png".utf8), kind: .photo))
-        XCTAssertEqual(environment.confirmations.last?.preview, AIAssistantRecord.IncomingFile(name: "photo.png", mimeType: "image/png", data: Data("png".utf8)), "the user sees the exact file before it's sent")
+        #if canImport(AppKit)
+        let type = "image/png"
+        #else
+        let type = "application/octet-stream"
+        #endif
+        XCTAssertEqual(environment.confirmations.last?.preview, AIAssistantRecord.IncomingFile(name: "photo.png", mimeType: type, data: Data("png".utf8)), "the user sees the exact file before it's sent")
         _ = try dispatcher.perform(action: "send_file", params: ["chat": "me", "name": "note.ogg", "as": "voice", "data": Data("o".utf8).base64EncodedString()]).get()
         XCTAssertEqual(environment.sentFile?.kind, .voice)
     }

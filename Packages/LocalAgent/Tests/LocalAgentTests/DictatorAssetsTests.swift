@@ -1,14 +1,34 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import ContentDigest
+#endif
 import Foundation
 import Postbox
 import SwiftSignalKit
 import XCTest
 @testable import LocalAgent
 
+#if canImport(CryptoKit)
+private typealias SigningKey = Curve25519.Signing.PrivateKey
+private extension SigningKey {
+    var publicBytes: Data { publicKey.rawRepresentation }
+}
+#else
+private typealias SigningKey = Ed25519.SigningKey
+private extension SigningKey {
+    var publicBytes: Data { publicKey }
+}
+private typealias SHA256 = SHA256Digest
+private extension SHA256Digest {
+    static func hash(data: Data) -> [UInt8] { hash(data) }
+}
+#endif
+
 final class DictatorAssetsTests: LocalAgentTestCase {
     private var root: URL!
     private var mediaBox: MediaBox?
-    private let key = Curve25519.Signing.PrivateKey()
+    private let key = SigningKey()
 
     override func setUpWithError() throws {
         try super.setUpWithError()
@@ -33,7 +53,7 @@ final class DictatorAssetsTests: LocalAgentTestCase {
     }
 
     private var publicKey: Data {
-        key.publicKey.rawRepresentation
+        key.publicBytes
     }
 
     private func digest(_ data: Data) -> String {
@@ -73,7 +93,7 @@ final class DictatorAssetsTests: LocalAgentTestCase {
         return try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) + Data("\n".utf8)
     }
 
-    private func signed(_ content: Data, with signer: Curve25519.Signing.PrivateKey? = nil, length: Int? = nil) throws -> Data {
+    private func signed(_ content: Data, with signer: SigningKey? = nil, length: Int? = nil) throws -> Data {
         let signature = try (signer ?? key).signature(for: content)
         return content + Data("<!-- telegram-dictator-asset-signature:\nedSignature: \(signature.base64EncodedString())\nlength: \(length ?? content.count)\n-->\n".utf8)
     }
@@ -83,7 +103,7 @@ final class DictatorAssetsTests: LocalAgentTestCase {
         let content = json(manifest, extra: ["rawBytes": 17179869184, "baseFingerprint": NSNull()])
         XCTAssertEqual(DictatorAssetManifest(signed: try signed(content), publicKey: publicKey), manifest)
         XCTAssertNil(DictatorAssetManifest(signed: content, publicKey: publicKey), "an unsigned manifest is never parsed")
-        XCTAssertNil(DictatorAssetManifest(signed: try signed(content, with: Curve25519.Signing.PrivateKey()), publicKey: publicKey), "another key's signature is refused")
+        XCTAssertNil(DictatorAssetManifest(signed: try signed(content, with: SigningKey()), publicKey: publicKey), "another key's signature is refused")
         XCTAssertNil(DictatorAssetManifest(signed: try signed(content, length: content.count - 1), publicKey: publicKey))
         var tampered = try signed(content)
         tampered[tampered.startIndex + 10] ^= 1
@@ -201,8 +221,13 @@ final class DictatorAssetsTests: LocalAgentTestCase {
         try handle.close()
         func peak() -> Int {
             var usage = rusage()
+            #if canImport(Darwin)
             getrusage(RUSAGE_SELF, &usage)
             return usage.ru_maxrss
+            #else
+            getrusage(0, &usage)
+            return usage.ru_maxrss * 1024
+            #endif
         }
         let before = peak()
         let done = expectation(description: "hashed on a background queue, as the fetcher does")
