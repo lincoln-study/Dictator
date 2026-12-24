@@ -1,4 +1,6 @@
+#if canImport(AppKit)
 import AppKit
+import PlatformMac
 import XCTest
 import LocalAgent
 
@@ -17,6 +19,11 @@ private final class CoverageRootView: NSView {
 final class LocalAgentUICoverageTests: LocalAgentTestCase {
     private var window: NSWindow!
     private var root: CoverageRootView!
+
+    override class func setUp() {
+        super.setUp()
+        MacPlatform.install()
+    }
 
     override func setUp() {
         super.setUp()
@@ -82,3 +89,4 @@ final class LocalAgentUICoverageTests: LocalAgentTestCase {
         XCTAssertFalse(LocalAgentUIControl.isFullyAccessible(root, screen: []))
     }
 }
+#endif

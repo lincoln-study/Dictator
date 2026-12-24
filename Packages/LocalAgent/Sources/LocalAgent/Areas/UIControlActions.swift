@@ -1,18 +1,18 @@
 import Localization
-import AppKit
+import Foundation
 import AgentAccessibility
 import TelegramContext
 
 public struct LocalAgentUIRoots {
-    public var windows: [NSObject]
-    public var dialog: NSObject?
-    public var excluded: [NSObject]
+    public var windows: [AnyObject]
+    public var dialog: AnyObject?
+    public var excluded: [AnyObject]
     public var screen: [String]
     public var title: String?
     public var locked: Bool
     public var words: [String]
 
-    public init(windows: [NSObject], dialog: NSObject? = nil, excluded: [NSObject] = [], screen: [String] = [], title: String? = nil, locked: Bool = false, words: [String] = []) {
+    public init(windows: [AnyObject], dialog: AnyObject? = nil, excluded: [AnyObject] = [], screen: [String] = [], title: String? = nil, locked: Bool = false, words: [String] = []) {
         self.windows = windows
         self.dialog = dialog
         self.excluded = excluded
@@ -59,13 +59,13 @@ public enum LocalAgentUIControl {
 
     private static let coverageEngine = AXAgentEngine()
 
-    public static func isFullyAccessible(_ root: NSView, screen: [String]) -> Bool {
+    public static func isFullyAccessible(_ root: AnyObject, screen: [String]) -> Bool {
         return coverageGap(root, screen: screen) == nil
     }
 
-    public static func coverageGap(_ root: NSView, screen: [String]) -> String? {
+    public static func coverageGap(_ root: AnyObject, screen: [String]) -> String? {
         assert(Thread.isMainThread)
-        guard root.window != nil, !root.isHiddenOrHasHiddenAncestor else {
+        guard AXAgentEngine.isOnScreen(root) else {
             return "not on screen"
         }
         let snapshot = coverageEngine.snapshot([AXAgentRoot(root, screen: screen)], options: AXAgentOptions(maxNodes: 400, maxChars: 40_000))
@@ -211,12 +211,7 @@ extension LocalAgentActionDispatcher {
             case let .failure(error):
                 return .failure(.failed(error.text))
             case let .success(target):
-                if roots.excluded.contains(where: { excluded in
-                    guard let view = target.object as? NSView, let root = excluded as? NSView else {
-                        return excluded === target.object
-                    }
-                    return view.isDescendant(of: root)
-                }) {
+                if roots.excluded.contains(where: target.isInside) {
                     return .success((target, .deny(L.uiControlActions.itSPartOfTheAIAssistantItselfWhichThe), self.uiScreenName(roots)))
                 }
                 return .success((target, AXAgentSafety.classify(target.info, action: kind, actionName: name, extraWords: roots.words), self.uiScreenName(roots)))

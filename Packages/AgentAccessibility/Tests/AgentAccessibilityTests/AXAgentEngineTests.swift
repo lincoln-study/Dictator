@@ -1,4 +1,6 @@
+#if canImport(AppKit)
 import AppKit
+import PlatformMac
 import XCTest
 @testable import AgentAccessibility
 
@@ -35,6 +37,7 @@ final class AXAgentEngineTests: XCTestCase {
     override class func setUp() {
         super.setUp()
         EnglishCatalog.install()
+        MacPlatform.install()
     }
 
     func testOutlineHasRolesStatesAndIds() {
@@ -187,3 +190,4 @@ final class AXAgentEngineTests: XCTestCase {
         XCTAssertLessThan(snapshot.milliseconds, 100)
     }
 }
+#endif
