@@ -1,5 +1,4 @@
 import XCTest
-import Security
 @testable import LocalAgent
 
 func readMockHTTPRequest(from fd: Int32) -> String {
@@ -64,17 +63,7 @@ final class ScriptedAgentServer {
 
     init(_ name: String) {
         path = NSTemporaryDirectory() + "la-\(name)-\(getpid()).sock"
-        unlink(path)
-        server = socket(AF_UNIX, SOCK_STREAM, 0)
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(path.utf8)
-        withUnsafeMutableBytes(of: &address.sun_path) { raw in
-            raw.copyBytes(from: bytes)
-            raw[bytes.count] = 0
-        }
-        let bound = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(server, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
-        XCTAssertEqual(bound, 0)
+        server = TestSocket.bound(to: path)
     }
 
     var connections: Int {
@@ -90,11 +79,11 @@ final class ScriptedAgentServer {
     }
 
     func listenWithoutAccepting() {
-        XCTAssertEqual(Darwin.listen(server, 4), 0)
+        TestSocket.listen(server, backlog: 4)
     }
 
     func serve(_ steps: [Step]) {
-        XCTAssertEqual(Darwin.listen(server, 8), 0)
+        TestSocket.listen(server, backlog: 8)
         lock.lock()
         serving = true
         lock.unlock()
@@ -115,8 +104,6 @@ final class ScriptedAgentServer {
                 guard fd >= 0 else {
                     continue
                 }
-                var on: Int32 = 1
-                setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
                 let step = index < steps.count ? steps[index] : .answer(200, "{}")
                 index += 1
                 lock.lock()
@@ -140,7 +127,7 @@ final class ScriptedAgentServer {
                 case .close, .drop:
                     reply = ""
                 }
-                _ = reply.withCString { write(fd, $0, strlen($0)) }
+                TestSocket.answer(reply, on: fd)
                 close(fd)
             }
             finished.signal()

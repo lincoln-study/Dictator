@@ -793,16 +793,7 @@ final class LocalAgentDispatcherTests: LocalAgentTestCase {
 final class LocalAgentServiceTests: LocalAgentTestCase {
     func testServicePollsExecutesAndReportsOverSocket() throws {
         let path = NSTemporaryDirectory() + "las-\(getpid()).sock"
-        unlink(path)
-        let server = socket(AF_UNIX, SOCK_STREAM, 0)
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        withUnsafeMutableBytes(of: &address.sun_path) { raw in
-            raw.copyBytes(from: path.utf8)
-            raw[path.utf8.count] = 0
-        }
-        XCTAssertEqual(withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(server, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }, 0)
-        XCTAssertEqual(Darwin.listen(server, 4), 0)
+        let server = TestSocket.listening(at: path, backlog: 4)
         defer {
             close(server)
             unlink(path)
@@ -814,8 +805,6 @@ final class LocalAgentServiceTests: LocalAgentTestCase {
             while true {
                 let client = accept(server, nil, nil)
                 if client < 0 { return }
-                var on: Int32 = 1
-                XCTAssertEqual(setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size)), 0)
                 let request = readMockHTTPRequest(from: client)
                 let response: String
                 if request.hasPrefix("GET /v1/actions/next") {
@@ -840,7 +829,7 @@ final class LocalAgentServiceTests: LocalAgentTestCase {
                     }
                     response = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\":true}"
                 }
-                _ = response.withCString { write(client, $0, strlen($0)) }
+                TestSocket.answer(response, on: client)
                 close(client)
             }
         }

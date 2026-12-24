@@ -83,23 +83,10 @@ private final class OneShotHarness {
 
     init(_ test: LocalAgentTestCase, name: String, status: String = "200 OK", contentType: String = "application/json", body: String) {
         path = NSTemporaryDirectory() + "\(name)-\(getpid()).sock"
-        unlink(path)
-        server = socket(AF_UNIX, SOCK_STREAM, 0)
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        let path = self.path
-        withUnsafeMutableBytes(of: &address.sun_path) { raw in
-            raw.copyBytes(from: path.utf8)
-            raw[path.utf8.count] = 0
-        }
-        let server = self.server
-        XCTAssertEqual(withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(server, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }, 0)
-        XCTAssertEqual(Darwin.listen(server, 1), 0)
+        server = TestSocket.listening(at: path, backlog: 1)
         served = test.expectation(description: "served \(name)")
         DispatchQueue.global().async { [self] in
             let fd = accept(server, nil, nil)
-            var on: Int32 = 1
-            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
             var data = Data()
             var buffer = [UInt8](repeating: 0, count: 65536)
             while true {
@@ -118,7 +105,7 @@ private final class OneShotHarness {
             }
             self.request = String(decoding: data, as: UTF8.self)
             let response = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
-            _ = response.withCString { write(fd, $0, strlen($0)) }
+            TestSocket.answer(response, on: fd)
             close(fd)
             self.served.fulfill()
         }

@@ -85,26 +85,15 @@ final class LocalAgentTurnsTests: LocalAgentTestCase {
     }
 
     private func serve(_ path: String, _ responses: [(check: (String) -> Void, body: String)]) -> (Int32, XCTestExpectation) {
-        unlink(path)
-        let server = socket(AF_UNIX, SOCK_STREAM, 0)
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        withUnsafeMutableBytes(of: &address.sun_path) { raw in
-            raw.copyBytes(from: path.utf8)
-            raw[path.utf8.count] = 0
-        }
-        XCTAssertEqual(withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(server, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }, 0)
-        XCTAssertEqual(Darwin.listen(server, 4), 0)
+        let server = TestSocket.listening(at: path, backlog: 4)
         let done = expectation(description: "served")
         DispatchQueue.global().async {
             for response in responses {
                 let fd = accept(server, nil, nil)
-                var on: Int32 = 1
-                setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
                 response.check(readMockHTTPRequest(from: fd))
                 let head = "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n"
                 let reply = head + response.body
-                _ = reply.withCString { write(fd, $0, strlen($0)) }
+                TestSocket.answer(reply, on: fd)
                 close(fd)
             }
             done.fulfill()

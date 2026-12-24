@@ -11,17 +11,7 @@ private final class ClosingServer {
 
     init(path: String) {
         self.path = path
-        unlink(path)
-        fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        withUnsafeMutableBytes(of: &address.sun_path) { raw in
-            raw.copyBytes(from: path.utf8)
-            raw[path.utf8.count] = 0
-        }
-        let bound = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
-        XCTAssertEqual(bound, 0)
-        XCTAssertEqual(Darwin.listen(fd, 8), 0)
+        fd = TestSocket.listening(at: path, backlog: 8)
         let fd = self.fd
         let done = self.done
         let stopped = self.stopped
