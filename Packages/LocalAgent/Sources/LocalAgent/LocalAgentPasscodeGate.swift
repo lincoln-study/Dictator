@@ -1,6 +1,6 @@
 import Foundation
 
-public final class LocalAgentPasscodeGate {
+public final class LocalAgentPasscodeGate: NSObject {
     public static let shared = LocalAgentPasscodeGate()
     public static let didChange = Notification.Name("LocalAgentPasscodeGate.didChange")
 

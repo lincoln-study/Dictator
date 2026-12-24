@@ -1,9 +1,8 @@
 import ContentDigest
 import ImageDecodeXPC
 import Foundation
-import ImageIO
-import AVFoundation
 import Localization
+import PlatformServices
 
 public struct AIAssistantRecord: Codable, Equatable {
     public struct Voice: Codable, Equatable {
@@ -174,7 +173,7 @@ public struct AIAssistantRecord: Codable, Equatable {
                 guard let imageWidth, let imageHeight else { return nil }
                 return (imageWidth, imageHeight)
             }
-            guard mimeType.hasPrefix("image/"), !mimeType.contains("svg"), let source = remoteImageSourceCreateWithData(data as CFData, nil), let properties = remoteImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any], let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0 else {
+            guard mimeType.hasPrefix("image/"), !mimeType.contains("svg"), let source = remoteImageSourceCreateWithData(data), let properties = remoteImageSourceCopyPropertiesAtIndex(source, 0), let width = properties["PixelWidth"] as? Int, let height = properties["PixelHeight"] as? Int, width > 0, height > 0 else {
                 return nil
             }
             guard let imageWidth = Int32(exactly: width), let imageHeight = Int32(exactly: height) else { return nil }
@@ -1265,34 +1264,19 @@ public final class AIAssistantHistory {
     }
 
     func videoInfo(_ url: URL) -> (width: Int32, height: Int32, duration: Double, thumbnail: Data?)? {
-        let asset = AVURLAsset(url: url)
-        guard let track = asset.tracks(withMediaType: .video).first else {
+        guard let media = Platform.current.videoMedia, let (size, duration) = media.sizeAndDuration(path: url.path) else {
             return nil
         }
-        let size = track.naturalSize.applying(track.preferredTransform)
         guard size.width.isFinite, size.height.isFinite else {
             return nil
         }
         let width = Int32(clamping: Int(min(abs(size.width), 1e6).rounded()))
         let height = Int32(clamping: Int(min(abs(size.height), 1e6).rounded()))
-        let duration = CMTimeGetSeconds(asset.duration)
         guard width > 0, height > 0, duration.isFinite, duration > 0 else {
             return nil
         }
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 640, height: 640)
-        var thumbnail: Data?
-        if let image = try? generator.copyCGImage(at: CMTime(seconds: min(0.5, duration / 2), preferredTimescale: 600), actualTime: nil) {
-            let data = NSMutableData()
-            if let destination = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) {
-                CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
-                if CGImageDestinationFinalize(destination) {
-                    thumbnail = data as Data
-                }
-            }
-        }
-        return (width, height, duration, thumbnail)
+        let image = media.previewImage(path: url.path, pathExtension: "", maximumSize: CGSize(width: 640, height: 640), seconds: min(0.5, duration / 2), openByteSource: nil)
+        return (width, height, duration, image?.jpegData(quality: 0.8))
     }
 
     public func attachmentURL(_ attachment: AIAssistantRecord.Attachment) -> URL {

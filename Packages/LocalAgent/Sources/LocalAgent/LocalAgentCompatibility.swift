@@ -23,6 +23,12 @@ enum LocalAgentCompatibility {
     }
 }
 
+extension PlatformImage {
+    func jpegData(quality: Double) -> Data? {
+        return Platform.current.jpegData(Platform.current.nativeImage(self) ?? storage.identity, quality: quality, maximumPixelSize: nil)
+    }
+}
+
 extension NSNumber {
     #if canImport(CoreGraphics)
     var isBoolean: Bool { CFGetTypeID(self) == CFBooleanGetTypeID() }

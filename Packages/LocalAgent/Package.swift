@@ -8,6 +8,7 @@ let portableOnly = ProcessInfo.processInfo.environment["LOOM_PORTABLE"] == "1"
 #else
 let portableOnly = true
 #endif
+let images: [Target.Dependency] = portableOnly ? [.product(name: "ImageDecodeXPC", package: "ImageDecodeXPC")] : []
 let macPackages: [Package.Dependency] = portableOnly ? [] : [.package(name: "PlatformMac", path: "../../../../packages/PlatformMac")]
 let macProducts: [Target.Dependency] = portableOnly ? [] : [.product(name: "ImageDecodeServer", package: "ImageDecodeXPC"), .product(name: "PlatformMac", package: "PlatformMac")]
 
@@ -43,7 +44,7 @@ let package = Package(
                 .product(name: "ContentDigest", package: "BoundedInflate"),
                 .product(name: "TextDetection", package: "LoomTelegramAPI"),
                 .product(name: "LoomAssetWire", package: "Loom"),
-            ] + deps.map { .product(name: $0.0, package: $0.0, condition: nil) },
+            ] + images + deps.map { .product(name: $0.0, package: $0.0, condition: nil) },
             path: "Sources/LocalAgent",
             exclude: ["Resources/telegram-tools.json"],
             resources: [.copy("Resources/harness-marker.txt")]),
@@ -56,7 +57,7 @@ let package = Package(
                 .product(name: "ContentDigest", package: "BoundedInflate"),
                 .product(name: "PlatformServices", package: "PlatformServices"),
                 .product(name: "TextDetection", package: "LoomTelegramAPI"),
-            ] + macProducts,
+            ] + images + macProducts,
             path: "Tests/LocalAgentTests"),
     ]
 )

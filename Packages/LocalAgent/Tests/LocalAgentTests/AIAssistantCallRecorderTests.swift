@@ -1,3 +1,4 @@
+import PlatformServices
 import XCTest
 @testable import LocalAgent
 
@@ -59,6 +60,111 @@ final class AIAssistantCallRecorderTests: LocalAgentTestCase {
         XCTAssertEqual(cut?.position, switchAt)
         XCTAssertEqual(cut?.speaker, "Alice")
         XCTAssertEqual(segmenter.current, "Bob")
+    }
+}
+
+private final class CallSoundStub: PlatformCallSound, PlatformCallTap {
+    let isSupported: Bool
+    let sampleRate: Double = 16000
+    private(set) var taps = 0
+    private(set) var isRunning = false
+    private var deliver: (([PlatformCallStream]) -> Void)?
+    private var includesMicrophone: (() -> Bool)?
+
+    init(isSupported: Bool = true) {
+        self.isSupported = isSupported
+    }
+
+    func makeTap(queue: DispatchQueue, includesMicrophone: @escaping () -> Bool, handler: @escaping ([PlatformCallStream]) -> Void) throws -> PlatformCallTap {
+        taps += 1
+        self.includesMicrophone = includesMicrophone
+        deliver = { streams in queue.sync { handler(streams) } }
+        return self
+    }
+
+    func start() throws {
+        isRunning = true
+    }
+
+    func stop() {
+        isRunning = false
+    }
+
+    func hear(microphone: [Float], remote: [Float], channels: Int = 2) {
+        let own = includesMicrophone?() == true ? [PlatformCallStream(samples: microphone, channels: 1, isRemote: false)] : []
+        deliver?(own + [PlatformCallStream(samples: remote, channels: channels, isRemote: true)])
+    }
+}
+
+final class AIAssistantCallRecorderTapTests: LocalAgentTestCase {
+    private var directory: URL!
+
+    override func setUp() {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("call-recorder-\(UUID().uuidString)")
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func record(_ sound: CallSoundStub, chunkSeconds: Double = 120, _ body: (AIAssistantCallRecorder) -> Void) throws -> [AIAssistantCallChunk] {
+        let recorder = AIAssistantCallRecorder(directory: directory, chunkSeconds: chunkSeconds, callSound: sound)
+        var chunks: [AIAssistantCallChunk] = []
+        recorder.onChunk = { chunks.append($0) }
+        try recorder.start()
+        XCTAssertTrue(sound.isRunning)
+        body(recorder)
+        recorder.stop()
+        XCTAssertFalse(sound.isRunning)
+        return chunks
+    }
+
+    private func wav(_ value: Float, frames: Int) throws -> Data {
+        return try XCTUnwrap(AIAssistantCallRecorder.wav([Float](repeating: value, count: frames), sampleRate: 16000))
+    }
+
+    func testBothSidesAreMixedIntoOneChunk() throws {
+        let sound = CallSoundStub()
+        let chunks = try record(sound) { _ in
+            sound.hear(microphone: [Float](repeating: 0.25, count: 16000), remote: (0 ..< 32000).map { $0 % 2 == 0 ? 0.5 : 0.25 })
+        }
+        XCTAssertEqual(chunks.map(\.url.lastPathComponent), ["chunk-0001.wav"])
+        XCTAssertEqual(chunks.map(\.start), [0])
+        XCTAssertEqual(chunks.map(\.seconds), [1])
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(chunks.first).url), try wav(0.625, frames: 16000))
+    }
+
+    func testTheMicrophoneIsLeftOutWhileItIsSwitchedOff() throws {
+        let sound = CallSoundStub()
+        let chunks = try record(sound, chunkSeconds: 1) { recorder in
+            for isEnabled in [false, true, false] {
+                recorder.micEnabled = isEnabled
+                sound.hear(microphone: [Float](repeating: 0.5, count: 16000), remote: [Float](repeating: 0.25, count: 32000))
+            }
+        }
+        XCTAssertEqual(chunks.map(\.start), [0, 1, 2])
+        XCTAssertEqual(try chunks.map { try Data(contentsOf: $0.url) }, try [wav(0.25, frames: 16000), wav(0.75, frames: 16000), wav(0.25, frames: 16000)])
+    }
+
+    func testTheLouderSideNamesTheSpeaker() throws {
+        let sound = CallSoundStub()
+        let chunks = try record(sound) { _ in
+            for index in 0 ..< 40 {
+                let isMine = index < 20
+                sound.hear(microphone: [Float](repeating: isMine ? 0.5 : 0, count: 1600), remote: [Float](repeating: isMine ? 0 : 0.5, count: 1600), channels: 1)
+            }
+        }
+        XCTAssertEqual(chunks.map(\.speaker), [AIAssistantSpeakerSegmenter.me, AIAssistantSpeakerSegmenter.remote])
+        XCTAssertEqual(chunks.map(\.start), [0, 2])
+        XCTAssertEqual(chunks.map(\.seconds), [2, 2])
+    }
+
+    func testNothingIsTappedWhereCallSoundIsUnsupported() {
+        let sound = CallSoundStub(isSupported: false)
+        let recorder = AIAssistantCallRecorder(directory: directory, callSound: sound)
+        XCTAssertThrowsError(try recorder.start()) { XCTAssertEqual($0 as? AIAssistantCallRecorderError, .unsupported) }
+        XCTAssertEqual(sound.taps, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 }
 

@@ -1,7 +1,6 @@
 import Localization
 import ImageDecodeXPC
 import Foundation
-import ImageIO
 import Postbox
 import SwiftSignalKit
 import TelegramCore
@@ -143,7 +142,7 @@ extension TelegramAgentEnvironment {
     }
 
     private func uploadedSticker(_ file: LocalAgentFile, emojis: [String]) -> Result<ImportSticker, LocalAgentActionError> {
-        guard let source = remoteImageSourceCreateWithData(file.data as CFData, nil), let properties = remoteImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any], let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else {
+        guard let source = remoteImageSourceCreateWithData(file.data), let properties = remoteImageSourceCopyPropertiesAtIndex(source, 0), let width = properties["PixelWidth"] as? Int, let height = properties["PixelHeight"] as? Int else {
             return .failure(.invalid(L.stickerSetActions.invalidImage(file.name)))
         }
         guard max(width, height) <= 512 else {

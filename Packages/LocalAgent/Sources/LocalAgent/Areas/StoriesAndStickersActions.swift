@@ -1,8 +1,7 @@
 import Localization
 import ImageDecodeXPC
 import Foundation
-import ImageIO
-import AVFoundation
+import PlatformServices
 import Postbox
 import SwiftSignalKit
 import TelegramCore
@@ -580,32 +579,27 @@ extension TelegramAgentEnvironment {
             DispatchQueue.global().asyncAfter(deadline: .now() + 3600) {
                 try? FileManager.default.removeItem(at: folder)
             }
-            let asset = AVURLAsset(url: url)
-            let duration = CMTimeGetSeconds(asset.duration)
-            guard let track = asset.tracks(withMediaType: .video).first, duration > 0 else {
+            guard let media = Platform.current.videoMedia else {
+                return .failure(.failed("reading a video is not supported here"))
+            }
+            guard let (size, duration) = media.sizeAndDuration(path: url.path), duration > 0 else {
                 return .failure(.invalid("that file has no video Telegram can read"))
             }
             guard duration.isFinite, duration <= 60.5 else {
                 return .failure(.invalid(duration.isFinite ? "story videos are at most 60 seconds; this one is \(Int(min(duration, 1e9))) s" : "that file has no video length Telegram can read"))
             }
-            let size = track.naturalSize.applying(track.preferredTransform)
             let resource = LocalFileReferenceMediaResource(localFilePath: url.path, randomId: Int64.random(in: Int64.min ... Int64.max), size: Int64(file.data.count))
             guard size.width.isFinite, size.height.isFinite else {
                 return .failure(.invalid("that file has no video Telegram can read"))
             }
             return .success(.video(dimensions: PixelDimensions(width: Int32(clamping: Int(min(abs(size.width), 1e6))), height: Int32(clamping: Int(min(abs(size.height), 1e6)))), duration: duration, resource: resource, firstFrameFile: nil, stickers: [], coverTime: nil))
         }
-        guard let source = remoteImageSourceCreateWithData(file.data as CFData, nil), let picture = remoteImageSourceCreateImageAtIndex(source, 0, nil) else {
+        guard let source = remoteImageSourceCreateWithData(file.data), let picture = source.image(at: 0) else {
             return .failure(.invalid("that file is not an image Telegram can read"))
         }
-        let jpeg = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(jpeg, "public.jpeg" as CFString, 1, nil) else {
+        guard let jpeg = picture.jpegData(quality: 0.9) else {
             return .failure(.failed("could not prepare the image"))
         }
-        CGImageDestinationAddImage(destination, picture, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else {
-            return .failure(.failed("could not prepare the image"))
-        }
-        return .success(.image(dimensions: PixelDimensions(width: Int32(clamping: picture.width), height: Int32(clamping: picture.height)), data: jpeg as Data, stickers: []))
+        return .success(.image(dimensions: PixelDimensions(width: Int32(clamping: picture.width), height: Int32(clamping: picture.height)), data: jpeg, stickers: []))
     }
 }

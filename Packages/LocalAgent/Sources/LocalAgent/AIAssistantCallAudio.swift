@@ -1,5 +1,5 @@
 import Foundation
-import Darwin
+import PlatformServices
 
 public enum AIAssistantCallAudio {
     static let folderName = "assistant-call-audio"
@@ -20,7 +20,7 @@ public enum AIAssistantCallAudio {
         defer { lock.unlock() }
         guard observer == nil else { return }
         scheduleSweep(base: base)
-        observer = NotificationCenter.default.addObserver(forName: Notification.Name("NSApplicationWillTerminateNotification"), object: nil, queue: nil) { _ in
+        observer = NotificationCenter.default.addObserver(forName: Platform.current.application.notification(.willTerminate), object: nil, queue: nil) { _ in
             removeSession()
         }
     }
@@ -55,8 +55,8 @@ public enum AIAssistantCallAudio {
         let root = base.appendingPathComponent(folderName)
         if let names = try? manager.contentsOfDirectory(atPath: root.path) {
             for name in names {
-                guard let prefix = name.split(separator: "-").first, let pid = Int32(prefix), pid > 0, pid != getpid() else { continue }
-                if kill(pid, 0) != 0, errno == ESRCH { try? manager.removeItem(at: root.appendingPathComponent(name)) }
+                guard let prefix = name.split(separator: "-").first, let pid = Int32(prefix), pid > 0, pid != ProcessInfo.processInfo.processIdentifier else { continue }
+                if !Platform.current.regularFiles.isProcessRunning(pid) { try? manager.removeItem(at: root.appendingPathComponent(name)) }
             }
         }
         guard let names = try? manager.contentsOfDirectory(atPath: base.path) else {
@@ -79,7 +79,7 @@ public enum AIAssistantCallAudio {
         if let session, manager.fileExists(atPath: session.path) {
             current = session
         } else {
-            current = root.appendingPathComponent("\(getpid())-" + UUID().uuidString)
+            current = root.appendingPathComponent("\(ProcessInfo.processInfo.processIdentifier)-" + UUID().uuidString)
             try manager.createDirectory(at: current, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             session = current
         }
