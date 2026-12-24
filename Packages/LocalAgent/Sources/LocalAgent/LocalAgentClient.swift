@@ -168,7 +168,11 @@ public struct LocalAgentClient {
         if let home = harnessHomeOverride {
             return [(home as NSString).appendingPathComponent("agent.sock")]
         }
+        #if canImport(Darwin)
         let shared = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?.appendingPathComponent(sandboxedSocketName).path
+        #else
+        let shared: String? = nil
+        #endif
         if isSandboxed {
             return shared.map { [$0] } ?? []
         }
@@ -1166,11 +1170,17 @@ public struct LocalAgentClient {
         guard allowed() else {
             return .failure(.agent(LocalAgentActionError.accessEnded().text))
         }
+        #if canImport(Glibc)
+        let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+        #else
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        #endif
         guard fd >= 0 else { return .failure(.transport("socket() failed")) }
         defer { close(fd) }
+        #if canImport(Darwin)
         var noSignal: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+        #endif
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let pathBytes = Array(socketPath.utf8)
@@ -1222,7 +1232,7 @@ public struct LocalAgentClient {
                     guard allowed() else {
                         return false
                     }
-                    let count = write(fd, raw.baseAddress!.advanced(by: offset), raw.count - offset)
+                    let count = writeToSocket(fd, raw.baseAddress!.advanced(by: offset), raw.count - offset)
                     if count < 0 && errno == EINTR { continue }
                     if count <= 0 { return false }
                     offset += count
@@ -1312,6 +1322,14 @@ public struct LocalAgentClient {
         let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
         return .success((status, object))
     }
+}
+
+private func writeToSocket(_ fd: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int {
+    #if canImport(Darwin)
+    return write(fd, bytes, count)
+    #else
+    return send(fd, bytes, count, Int32(MSG_NOSIGNAL))
+    #endif
 }
 
 final class LocalAgentLineReader {

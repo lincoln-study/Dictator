@@ -33,16 +33,7 @@ final class LocalAgentClientTests: LocalAgentTestCase {
 
     func testRoundTripOverUnixSocket() throws {
         let path = NSTemporaryDirectory() + "la-\(getpid()).sock"
-        unlink(path)
-        let server = socket(AF_UNIX, SOCK_STREAM, 0)
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        withUnsafeMutableBytes(of: &address.sun_path) { raw in
-            raw.copyBytes(from: path.utf8)
-            raw[path.utf8.count] = 0
-        }
-        XCTAssertEqual(withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(server, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }, 0)
-        XCTAssertEqual(Darwin.listen(server, 1), 0)
+        let server = TestSocket.listening(at: path, backlog: 1)
         defer {
             close(server)
             unlink(path)
@@ -51,12 +42,9 @@ final class LocalAgentClientTests: LocalAgentTestCase {
         let done = expectation(description: "served")
         DispatchQueue.global().async {
             let fd = accept(server, nil, nil)
-            var on: Int32 = 1
-            XCTAssertEqual(setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size)), 0)
             received = readMockHTTPRequest(from: fd)
             let body = "{\"reply\":\"pong\"}"
-            let response = "HTTP/1.1 200 OK\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
-            _ = response.withCString { write(fd, $0, strlen($0)) }
+            TestSocket.answer("HTTP/1.1 200 OK\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)", on: fd)
             close(fd)
             done.fulfill()
         }
@@ -98,28 +86,16 @@ final class LocalAgentClientTests: LocalAgentTestCase {
     }
 
     private func serveOnce(_ path: String, body: String, contentType: String = "application/json") -> (Int32, XCTestExpectation) {
-        unlink(path)
-        let server = socket(AF_UNIX, SOCK_STREAM, 0)
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        withUnsafeMutableBytes(of: &address.sun_path) { raw in
-            raw.copyBytes(from: path.utf8)
-            raw[path.utf8.count] = 0
-        }
-        XCTAssertEqual(withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(server, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }, 0)
-        XCTAssertEqual(Darwin.listen(server, 1), 0)
+        let server = TestSocket.listening(at: path, backlog: 1)
         let done = expectation(description: "served")
         DispatchQueue.global().async {
             let fd = accept(server, nil, nil)
-            var on: Int32 = 1
-            XCTAssertEqual(setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size)), 0)
             guard !readMockHTTPRequest(from: fd).isEmpty else {
                 close(fd)
                 done.fulfill()
                 return
             }
-            let response = "HTTP/1.1 200 OK\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
-            _ = response.withCString { write(fd, $0, strlen($0)) }
+            TestSocket.answer("HTTP/1.1 200 OK\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)", on: fd)
             close(fd)
             done.fulfill()
         }
@@ -192,6 +168,27 @@ final class LocalAgentClientTests: LocalAgentTestCase {
         }
         let client = LocalAgentClient(socketPath: path, requirement: "identifier \"org.telegram.agent-harness\" and anchor apple generic")
         XCTAssertEqual(client.send(chat: 1, text: "hi").map { $0 }, .failure(.transport("the agent socket is not served by Dictator")))
+        wait(for: [done], timeout: 5)
+    }
+
+    func testASocketThatClosesWhileTheRequestIsWrittenIsATransportFailure() {
+        let path = NSTemporaryDirectory() + "la-closed-\(getpid()).sock"
+        let server = TestSocket.listening(at: path, backlog: 1)
+        defer {
+            close(server)
+            unlink(path)
+        }
+        let done = expectation(description: "closed")
+        DispatchQueue.global().async {
+            for _ in 0 ..< 3 {
+                close(accept(server, nil, nil))
+            }
+            done.fulfill()
+        }
+        let client = LocalAgentClient(socketPath: path)
+        for _ in 0 ..< 3 {
+            XCTAssertEqual(client.send(chat: 1, text: String(repeating: "a", count: 4 << 20)), .failure(.transport("write failed")))
+        }
         wait(for: [done], timeout: 5)
     }
 

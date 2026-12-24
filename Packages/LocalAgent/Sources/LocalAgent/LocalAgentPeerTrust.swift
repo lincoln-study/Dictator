@@ -1,5 +1,5 @@
 import Foundation
-import Security
+import PlatformServices
 
 final class LocalAgentPeerTrust {
     static let shared = LocalAgentPeerTrust()
@@ -14,13 +14,15 @@ final class LocalAgentPeerTrust {
 
     private let lock = NSLock()
     private let now: () -> TimeInterval
-    private let check: (Data, SecRequirement) -> Bool
-    private var compiled: (text: String, requirement: SecRequirement)?
+    private let makeRequirement: (String) -> PlatformCodeRequirement?
+    private let check: (PlatformSocketPeer, PlatformCodeRequirement) -> Bool
+    private var compiled: (text: String, requirement: PlatformCodeRequirement)?
     private var passed: [Peer: TimeInterval] = [:]
     private var checks = 0
 
-    init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, check: @escaping (Data, SecRequirement) -> Bool = LocalAgentPeerTrust.checkValidity) {
+    init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, makeRequirement: @escaping (String) -> PlatformCodeRequirement? = { Platform.current.codeSigning.requirement($0) }, check: @escaping (PlatformSocketPeer, PlatformCodeRequirement) -> Bool = { $1.isMet(by: $0) }) {
         self.now = now
+        self.makeRequirement = makeRequirement
         self.check = check
     }
 
@@ -31,16 +33,14 @@ final class LocalAgentPeerTrust {
     }
 
     func peer(of fd: Int32, satisfies requirement: String) -> Bool {
-        var token = audit_token_t()
-        var length = socklen_t(MemoryLayout<audit_token_t>.size)
-        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &length) == 0 else {
+        guard let peer = Platform.current.codeSigning.peer(ofSocket: fd) else {
             return false
         }
-        return satisfies(token: token, requirement: requirement)
+        return satisfies(peer, requirement: requirement)
     }
 
-    func satisfies(token: audit_token_t, requirement: String) -> Bool {
-        let peer = Peer(pid: pid_t(bitPattern: token.val.5), pidVersion: token.val.7, requirement: requirement)
+    func satisfies(_ socketPeer: PlatformSocketPeer, requirement: String) -> Bool {
+        let peer = Peer(pid: socketPeer.processIdentifier, pidVersion: socketPeer.processVersion, requirement: requirement)
         let started = now()
         lock.lock()
         if peer.pid > 0, let since = passed[peer], started >= since, started - since < LocalAgentPeerTrust.lifetime {
@@ -52,8 +52,7 @@ final class LocalAgentPeerTrust {
         guard let compiledRequirement else {
             return false
         }
-        let tokenData = withUnsafeBytes(of: token) { Data($0) }
-        let valid = check(tokenData, compiledRequirement)
+        let valid = check(socketPeer, compiledRequirement)
         lock.lock()
         checks += 1
         if valid && peer.pid > 0 {
@@ -68,23 +67,14 @@ final class LocalAgentPeerTrust {
         return valid
     }
 
-    private func compile(_ text: String) -> SecRequirement? {
+    private func compile(_ text: String) -> PlatformCodeRequirement? {
         if let compiled, compiled.text == text {
             return compiled.requirement
         }
-        var requirement: SecRequirement?
-        guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement else {
+        guard let requirement = makeRequirement(text) else {
             return nil
         }
         compiled = (text, requirement)
         return requirement
-    }
-
-    static func checkValidity(_ token: Data, _ requirement: SecRequirement) -> Bool {
-        var code: SecCode?
-        guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: token] as CFDictionary, [], &code) == errSecSuccess, let code else {
-            return false
-        }
-        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
     }
 }

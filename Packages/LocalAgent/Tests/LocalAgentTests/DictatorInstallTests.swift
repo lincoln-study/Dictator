@@ -37,6 +37,31 @@ final class DictatorInstallTests: LocalAgentTestCase {
         XCTAssertEqual(DictatorInstall.parse(Data("not xml".utf8)), [])
     }
 
+    func testABrokenFeedHasNoReleases() {
+        let feed = appcast([(4108, false, "14.0", true), (4110, false, "14.0", true)])
+        XCTAssertEqual(DictatorInstall.parse(feed).map(\.build), [4108, 4110])
+        for place in ["<enc", " sparkle:ver", "https://t.me/tele"] {
+            var broken = feed
+            guard let range = broken.range(of: Data(place.utf8)) else {
+                return XCTFail(place)
+            }
+            broken.insert(contentsOf: [0xff, 0xfe] as [UInt8], at: range.upperBound)
+            XCTAssertEqual(DictatorInstall.parse(broken), [], place)
+        }
+        guard let item = feed.range(of: Data("</item>".utf8)) else {
+            return XCTFail("no build")
+        }
+        XCTAssertEqual(DictatorInstall.parse(Data(feed[..<item.upperBound])), [], "a feed that ends after its first build")
+        XCTAssertEqual(DictatorInstall.parse(feed + Data("<item>".utf8)), [], "a feed that goes on after its end")
+    }
+
+    #if !canImport(Darwin)
+    func testTheMinimumSystemIsReadFromACharacterSection() {
+        let feed = String(decoding: appcast([(4108, false, "<![CDATA[14.0]]>", true)]), as: UTF8.self)
+        XCTAssertEqual(DictatorInstall.parse(Data(feed.utf8)).first?.minimumSystemVersion, "14.0")
+    }
+    #endif
+
     func testTheAppGoesToApplicationsOrToTheUsersOwnFolder() {
         let home = URL(fileURLWithPath: "/Users/someone", isDirectory: true)
         XCTAssertEqual(DictatorInstall.destination(home: home, writable: { _ in true }).path, "/Applications")
@@ -111,6 +136,7 @@ final class DictatorInstallTests: LocalAgentTestCase {
         }
     }
 
+    #if canImport(Darwin)
     func testARealArchiveIsUnpacked() throws {
         let root = try folder()
         let source = root.appendingPathComponent("source", isDirectory: true)
@@ -126,6 +152,7 @@ final class DictatorInstallTests: LocalAgentTestCase {
         let result = DictatorInstall.install(archive: archive, release: release, into: applications, verify: { _ in .success(()) })
         XCTAssertEqual(try result.get().lastPathComponent, "Dictator.app")
     }
+    #endif
 
     func testAnUpdateIsOfferedOnlyForANewerBuildOfAPublishedCopy() {
         let url = URL(fileURLWithPath: "/Applications/Dictator.app")
@@ -154,6 +181,7 @@ final class DictatorInstallTests: LocalAgentTestCase {
         XCTAssertNil(DictatorApp(url: root.appendingPathComponent("Missing.app"), running: false))
     }
 
+    #if canImport(Darwin)
     private func quarantined(_ path: String) -> Bool {
         return DictatorInstall.isQuarantined(path)
     }
@@ -188,6 +216,7 @@ final class DictatorInstallTests: LocalAgentTestCase {
         XCTAssertFalse(quarantined(updated.path), "an update over a quarantined copy doesn't keep its mark")
         XCTAssertFalse(quarantined(updated.appendingPathComponent("Contents/marker").path))
     }
+    #endif
 
     func testAnUpdateQuitsTheCopyMacOSRunsFromATemporaryPlace() {
         let installed = URL(fileURLWithPath: "/Applications/Dictator.app")

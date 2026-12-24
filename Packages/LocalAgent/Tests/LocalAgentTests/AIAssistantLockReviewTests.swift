@@ -310,14 +310,6 @@ final class AIAssistantLockReviewTests: LocalAgentTestCase {
 }
 
 final class LocalAgentScreenLockTests: LocalAgentTestCase {
-    func testSessionStateDecidesTheScreenLock() {
-        XCTAssertTrue(LocalAgentScreenLock.isLocked(session: nil))
-        XCTAssertTrue(LocalAgentScreenLock.isLocked(session: ["CGSSessionScreenIsLocked": true, "kCGSSessionOnConsoleKey": true]))
-        XCTAssertFalse(LocalAgentScreenLock.isLocked(session: ["kCGSSessionOnConsoleKey": false]))
-        XCTAssertFalse(LocalAgentScreenLock.isLocked(session: ["kCGSSessionOnConsoleKey": true]))
-        XCTAssertFalse(LocalAgentScreenLock.isLocked(session: ["CGSSessionScreenIsLocked": false, "kCGSSessionOnConsoleKey": true]))
-    }
-
     func testSessionReturnKeepsCheckingUntilTheScreenUnlocks() {
         var checks = 0
         let unlocked = expectation(description: "unlocked")

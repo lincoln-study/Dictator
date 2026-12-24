@@ -1,6 +1,9 @@
 import Foundation
 import Localization
-import Security
+import PlatformServices
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 
 public struct DictatorRelease: Equatable {
     public let build: Int
@@ -53,7 +56,12 @@ public enum DictatorInstall {
         let reader = DictatorAppcastReader()
         let parser = XMLParser(data: data)
         parser.delegate = reader
-        guard parser.parse() else {
+        #if canImport(Darwin)
+        let isWellFormed = parser.parse()
+        #else
+        let isWellFormed = String(data: data, encoding: .utf8) != nil && parser.parse() && parser.parserError == nil
+        #endif
+        guard isWellFormed else {
             return []
         }
         return reader.items
@@ -90,25 +98,23 @@ public enum DictatorInstall {
     }
 
     public static func verifyCode(_ app: URL) -> Result<Void, DictatorInstallError> {
-        var code: SecStaticCode?
-        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else {
-            return .failure(.unsigned("no signature"))
-        }
-        var requirement: SecRequirement?
         let text = "anchor apple generic and identifier \"\(bundleIdentifier)\" and certificate leaf[subject.OU] = \"\(teamIdentifier)\""
-        guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement else {
+        switch Platform.current.codeSigning.check(bundleAt: app, requirement: text) {
+        case .valid:
+            return .success(())
+        case .unsigned:
+            return .failure(.unsigned("no signature"))
+        case .invalidRequirement:
             return .failure(.unsigned("no requirement"))
-        }
-        let status = SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate), requirement)
-        guard status == errSecSuccess else {
+        case let .refused(status):
             return .failure(.unsigned("\(status)"))
         }
-        return .success(())
     }
 
     public static let quarantine = "com.apple.quarantine"
 
     public static func unquarantine(_ app: URL) {
+        #if canImport(Darwin)
         var paths = [app.path]
         if let walk = FileManager.default.enumerator(atPath: app.path) {
             while let next = walk.nextObject() as? String {
@@ -116,10 +122,15 @@ public enum DictatorInstall {
             }
         }
         paths.forEach { removexattr($0, quarantine, XATTR_NOFOLLOW) }
+        #endif
     }
 
     public static func isQuarantined(_ path: String) -> Bool {
+        #if canImport(Darwin)
         return getxattr(path, quarantine, nil, 0, 0, XATTR_NOFOLLOW) >= 0
+        #else
+        return false
+        #endif
     }
 
     public static func runs(_ bundleURL: URL?, from app: URL) -> Bool {
@@ -187,7 +198,7 @@ public enum DictatorInstall {
                 guard !link, existing?["CFBundleIdentifier"] as? String == bundleIdentifier else {
                     return .failure(.moved(L.dictator.installAnotherAppNamedIsAlreadyThere(target.lastPathComponent)))
                 }
-                _ = try manager.replaceItemAt(target, withItemAt: app)
+                try Platform.current.regularFiles.replaceItem(at: target, with: app)
             } else {
                 try manager.moveItem(at: app, to: target)
             }
@@ -222,6 +233,12 @@ private final class DictatorAppcastReader: NSObject, XMLParserDelegate {
     func parser(_ parser: XMLParser, foundCharacters string: String) {
         text += string
     }
+
+    #if !canImport(Darwin)
+    func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+        text += String(decoding: CDATABlock, as: UTF8.self)
+    }
+    #endif
 
     func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
         guard inItem else {

@@ -1,4 +1,5 @@
-import AppKit
+import Foundation
+import PlatformServices
 import SwiftSignalKit
 
 public struct LocalAgentUsageEvent: Equatable {
@@ -81,11 +82,12 @@ public final class LocalAgentUsageCollector {
                 return
             }
             let center = NotificationCenter.default
+            let application = Platform.current.application
             self.observers = [
-                center.addObserver(forName: NSApplication.willResignActiveNotification, object: nil, queue: nil, using: { [weak self] _ in
+                center.addObserver(forName: application.notification(.willResignActive), object: nil, queue: nil, using: { [weak self] _ in
                     self?.flush()
                 }),
-                center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil, using: { [weak self] _ in
+                center.addObserver(forName: application.notification(.willTerminate), object: nil, queue: nil, using: { [weak self] _ in
                     self?.flushNow()
                 }),
             ]

@@ -1,16 +1,9 @@
 import Foundation
-import CoreGraphics
+import PlatformServices
 
 public enum LocalAgentScreenLock {
-    public static func isLocked(session: [String: Any]?) -> Bool {
-        guard let session else {
-            return true
-        }
-        return (session["CGSSessionScreenIsLocked"] as? NSNumber)?.boolValue == true
-    }
-
     public static var isCurrentSessionLocked: Bool {
-        return isLocked(session: CGSessionCopyCurrentDictionary() as? [String: Any])
+        return Platform.current.workspace.isScreenLocked ?? false
     }
 
     public static func whenUnlocked(attempts: Int = 30, interval: TimeInterval = 1, queue: DispatchQueue = .main, isLocked: @escaping () -> Bool = { isCurrentSessionLocked }, unlocked: @escaping () -> Void) {

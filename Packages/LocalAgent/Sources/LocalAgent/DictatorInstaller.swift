@@ -1,6 +1,6 @@
-import AppKit
 import Localization
 import Foundation
+import PlatformServices
 import SwiftSignalKit
 import TelegramCore
 
@@ -87,31 +87,26 @@ public final class DictatorInstaller {
     private let workQueue = Queue(name: "DictatorInstall")
     private var stall: SwiftSignalKit.Timer?
     private var quitWait: SwiftSignalKit.Timer?
-    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var activationObserver: NSObjectProtocol?
+    private var runningAppsObservation: PlatformObservation?
 
     private init() {
         let initial = DictatorInstallerState(app: DictatorInstaller.lookup())
         current = initial
         statePromise = ValuePromise(initial, ignoreRepeated: true)
-        let refresh: (Notification) -> Void = { [weak self] _ in
+        activationObserver = NotificationCenter.default.addObserver(forName: Platform.current.application.notification(.didBecomeActive), object: nil, queue: .main) { [weak self] _ in
             self?.refresh()
         }
-        observers.append((NotificationCenter.default, NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main, using: refresh)))
-        let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
-            observers.append((workspace, workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                if app?.bundleIdentifier == DictatorInstall.bundleIdentifier {
-                    self?.refresh()
-                }
-            }))
+        runningAppsObservation = Platform.current.workspace.observeRunningApplications(withBundleIdentifier: DictatorInstall.bundleIdentifier) { [weak self] in
+            self?.refresh()
         }
     }
 
     deinit {
-        for (center, token) in observers {
-            center.removeObserver(token)
+        if let activationObserver {
+            NotificationCenter.default.removeObserver(activationObserver)
         }
+        runningAppsObservation?.cancel()
         disposable.dispose()
     }
 
@@ -124,16 +119,12 @@ public final class DictatorInstaller {
     }
 
     public static func lookup() -> DictatorApp? {
-        let candidates: [URL]
-        if #available(macOS 12.0, *) {
-            candidates = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: DictatorInstall.bundleIdentifier)
-        } else {
-            candidates = NSWorkspace.shared.urlForApplication(withBundleIdentifier: DictatorInstall.bundleIdentifier).map { [$0] } ?? []
-        }
+        let workspace = Platform.current.workspace
+        let candidates = workspace.urlsForApplications(withBundleIdentifier: DictatorInstall.bundleIdentifier)
         guard let url = candidates.first(where: { DictatorInstall.counts($0) }) else {
             return nil
         }
-        let running = !NSRunningApplication.runningApplications(withBundleIdentifier: DictatorInstall.bundleIdentifier).isEmpty
+        let running = !workspace.runningApplications(withBundleIdentifier: DictatorInstall.bundleIdentifier).isEmpty
         return DictatorApp(url: url, running: running)
     }
 
@@ -171,7 +162,7 @@ public final class DictatorInstaller {
             return
         }
         log("opening \(url.path)")
-        NSWorkspace.shared.open(url)
+        Platform.current.workspace.open(url)
     }
 
     public func clearNotice() {
@@ -304,7 +295,7 @@ public final class DictatorInstaller {
             self.update { $0.task = .removing }
             self.armStall(30, L.dictator.installerDictatorCouldNotBeMovedToTheTrashIn)
             self.workQueue.async { [weak self] in
-                let result = Result(catching: { try FileManager.default.trashItem(at: app.url, resultingItemURL: nil) })
+                let result = Result(catching: { _ = try Platform.current.workspace.trash(app.url) })
                 Queue.mainQueue().async {
                     guard let self, self.current.task == .removing else {
                         return
@@ -445,14 +436,14 @@ public final class DictatorInstaller {
                 $0.notice = updating ? .updated(release.title) : .installed(release.title)
                 $0.app = DictatorApp(url: url, running: false) ?? DictatorInstaller.lookup()
             }
-            NSWorkspace.shared.open(url)
+            Platform.current.workspace.open(url)
         case let .failure(error):
             fail(error.text)
         }
     }
 
     private func quit(_ url: URL, completion: @escaping (Bool) -> Void) {
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: DictatorInstall.bundleIdentifier).filter {
+        let running = Platform.current.workspace.runningApplications(withBundleIdentifier: DictatorInstall.bundleIdentifier).filter {
             DictatorInstall.runs($0.bundleURL, from: url)
         }
         guard !running.isEmpty else {

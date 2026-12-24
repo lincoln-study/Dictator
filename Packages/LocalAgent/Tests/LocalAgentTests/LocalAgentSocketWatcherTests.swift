@@ -1,5 +1,6 @@
 import XCTest
 import Foundation
+import PlatformServices
 @testable import LocalAgent
 
 private final class Flag {
@@ -17,21 +18,6 @@ private final class Flag {
         defer { lock.unlock() }
         return events
     }
-}
-
-private func bindSocket(at path: String) -> Int32 {
-    unlink(path)
-    let server = socket(AF_UNIX, SOCK_STREAM, 0)
-    var address = sockaddr_un()
-    address.sun_family = sa_family_t(AF_UNIX)
-    withUnsafeMutableBytes(of: &address.sun_path) { raw in
-        raw.copyBytes(from: path.utf8)
-        raw[path.utf8.count] = 0
-    }
-    let bound = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(server, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
-    XCTAssertEqual(bound, 0)
-    XCTAssertEqual(Darwin.listen(server, 4), 0)
-    return server
 }
 
 private func eventually(_ timeout: TimeInterval = 5, _ condition: () -> Bool) -> Bool {
@@ -73,12 +59,12 @@ final class LocalAgentSocketWatcherTests: LocalAgentTestCase {
         watcher.start()
         XCTAssertTrue(eventually { absent.count == 1 })
         XCTAssertEqual(watcher.watchedDirectory, root)
-        let server = bindSocket(at: path)
+        let server = TestSocket.listening(at: path, backlog: 4)
         XCTAssertTrue(eventually { present.count >= 1 })
         close(server)
         unlink(path)
         XCTAssertTrue(eventually { absent.count >= 2 })
-        let again = bindSocket(at: path)
+        let again = TestSocket.listening(at: path, backlog: 4)
         defer {
             close(again)
             unlink(path)
@@ -100,7 +86,7 @@ final class LocalAgentSocketWatcherTests: LocalAgentTestCase {
         XCTAssertTrue(eventually { watcher.watchedDirectory == self.root })
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         XCTAssertTrue(eventually { watcher.watchedDirectory == directory })
-        let server = bindSocket(at: path)
+        let server = TestSocket.listening(at: path, backlog: 4)
         defer {
             close(server)
             unlink(path)
@@ -125,12 +111,62 @@ final class LocalAgentSocketWatcherTests: LocalAgentTestCase {
         XCTAssertTrue(eventually { watcher.watchedDirectory == self.root })
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         XCTAssertTrue(eventually { watcher.watchedDirectory == directory })
-        let server = bindSocket(at: path)
+        let server = TestSocket.listening(at: path, backlog: 4)
         defer {
             close(server)
             unlink(path)
         }
         XCTAssertTrue(eventually { present.count >= 1 })
+        watcher.cancel()
+    }
+
+    func testFollowsASocketDirectoryThatIsRenamedAndMadeAgain() throws {
+        let directory = (root as NSString).appendingPathComponent("AgentHarness")
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let path = (directory as NSString).appendingPathComponent("agent.sock")
+        let present = Flag()
+        let watcher = LocalAgentSocketWatcher(path: path, changed: {
+            if LocalAgentSocketWatcher.isSocket(path) {
+                present.hit()
+            }
+        })
+        watcher.start()
+        XCTAssertTrue(eventually { watcher.watchedDirectory == directory })
+        try FileManager.default.moveItem(atPath: directory, toPath: directory + "-old")
+        XCTAssertTrue(eventually { watcher.watchedDirectory == self.root })
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        XCTAssertTrue(eventually { watcher.watchedDirectory == directory })
+        let server = TestSocket.listening(at: path, backlog: 4)
+        defer {
+            close(server)
+            unlink(path)
+        }
+        XCTAssertTrue(eventually { present.count >= 1 })
+        watcher.cancel()
+    }
+
+    func testFollowsASocketDirectoryThatIsReplacedAtOnce() throws {
+        let directory = (root as NSString).appendingPathComponent("AgentHarness")
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let path = (directory as NSString).appendingPathComponent("agent.sock")
+        let present = Flag()
+        let watcher = LocalAgentSocketWatcher(path: path, changed: {
+            if LocalAgentSocketWatcher.isSocket(path) {
+                present.hit()
+            }
+        })
+        watcher.start()
+        XCTAssertTrue(eventually { watcher.watchedDirectory == directory })
+        var servers: [Int32] = []
+        defer { servers.forEach { close($0) } }
+        for round in 1 ... 20 {
+            try FileManager.default.removeItem(atPath: directory)
+            try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+            usleep(20_000)
+            let seen = present.count
+            servers.append(TestSocket.listening(at: path, backlog: 4))
+            XCTAssertTrue(eventually(2) { present.count > seen }, "round \(round)")
+        }
         watcher.cancel()
     }
 
@@ -146,7 +182,7 @@ final class LocalAgentSocketWatcherTests: LocalAgentTestCase {
         XCTAssertEqual(events.count, 1)
         watcher.cancel()
         XCTAssertTrue(eventually { watcher.watchedDirectory == nil })
-        let server = bindSocket(at: path)
+        let server = TestSocket.listening(at: path, backlog: 4)
         defer {
             close(server)
             unlink(path)
@@ -168,7 +204,7 @@ final class LocalAgentSocketWatcherTests: LocalAgentTestCase {
             XCTAssertTrue(eventually { events.count == 1 })
         }
         XCTAssertTrue(eventually { weakWatcher == nil })
-        let server = bindSocket(at: path)
+        let server = TestSocket.listening(at: path, backlog: 4)
         defer {
             close(server)
             unlink(path)

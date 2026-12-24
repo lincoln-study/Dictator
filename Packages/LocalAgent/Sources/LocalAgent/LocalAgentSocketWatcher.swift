@@ -1,4 +1,5 @@
 import Foundation
+import PlatformServices
 
 final class LocalAgentSocketWatcher {
     static let retryDelay: TimeInterval = 5
@@ -13,7 +14,7 @@ final class LocalAgentSocketWatcher {
     let path: String
     private let queue: DispatchQueue
     private let changed: () -> Void
-    private var source: DispatchSourceFileSystemObject?
+    private var source: PlatformObservation?
     private var watched: (path: String, device: dev_t, inode: ino_t)?
     private var cancelled = false
 
@@ -98,21 +99,18 @@ final class LocalAgentSocketWatcher {
         if let watched, source != nil, watched.path == directory.path, watched.device == directory.device, watched.inode == directory.inode {
             return .unchanged
         }
-        let descriptor = open(directory.path, O_EVTONLY)
-        guard descriptor >= 0 else {
+        let next = Platform.current.regularFiles.observeDirectory(directory.path, includingItself: true, queue: queue) { [weak self] isGone in
+            if isGone {
+                self?.watched = nil
+            }
+            self?.update()
+        }
+        guard let next else {
             source?.cancel()
             source = nil
             watched = nil
             return .failed
         }
-        let next = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.write, .delete, .rename, .revoke], queue: queue)
-        next.setEventHandler { [weak self] in
-            self?.update()
-        }
-        next.setCancelHandler {
-            close(descriptor)
-        }
-        next.resume()
         source?.cancel()
         source = next
         watched = directory

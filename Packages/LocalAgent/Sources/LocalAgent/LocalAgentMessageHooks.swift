@@ -1,6 +1,6 @@
-import AppKit
 import Foundation
 import LockdownMode
+import PlatformServices
 import Postbox
 import SwiftSignalKit
 import TelegramCore
@@ -34,7 +34,7 @@ public final class LocalAgentMessageHooks {
     private var scheduled: Set<PeerId> = []
     private var watchedTops: [PeerId: Int32] = [:]
     private var watchedPeers: Set<PeerId> = []
-    private var wakeObserver: NSObjectProtocol?
+    private var wakeObserver: PlatformObservation?
     private var passcodeObserver: NSObjectProtocol?
     private var sweepTimer: SwiftSignalKit.Timer?
     private var draining = false
@@ -105,16 +105,14 @@ public final class LocalAgentMessageHooks {
             guard let self else {
                 return
             }
-            if let observer = self.wakeObserver {
-                NSWorkspace.shared.notificationCenter.removeObserver(observer)
-            }
-            self.wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: nil, using: { [weak self] _ in
+            self.wakeObserver?.cancel()
+            self.wakeObserver = Platform.current.workspace.observe(.didWake) { [weak self] in
                 self?.queue.async {
                     self?.catchUpAll(reason: "wake")
                     self?.sweep(reason: "wake")
                     self?.drain()
                 }
-            })
+            }
         }
         let timer = SwiftSignalKit.Timer(timeout: LocalAgentMessageHooks.sweepInterval, repeat: true, completion: { [weak self] in
             self?.sweep(reason: nil)
@@ -243,10 +241,8 @@ public final class LocalAgentMessageHooks {
         connectionDisposable.set(nil)
         sweepDisposable.set(nil)
         Queue.mainQueue().async { [weak self] in
-            if let observer = self?.wakeObserver {
-                NSWorkspace.shared.notificationCenter.removeObserver(observer)
-                self?.wakeObserver = nil
-            }
+            self?.wakeObserver?.cancel()
+            self?.wakeObserver = nil
         }
         queue.async { [weak self] in
             guard let self else {
