@@ -2778,7 +2778,7 @@ final class LocalAgentEngineActionTests: LocalAgentTestCase {
             XCTAssertNotNil(LocalAgentActionDispatcher.appLinkProblem(link), link)
             XCTAssertNotNil(dispatcher.perform(action: "open_in_app", params: ["link": link]).failureValue, link)
         }
-        for link in ["https://t.me/durov?start=login", "https://t.me/email", "https://t.me/addstickers/login", "https://t.me/proxyme", "tg://settings/devices", "tg://resolve?domain=durov&start=login", "tg://privatepost?channel=1234567890&post=5", "https://t.me/c/1234567890/5"] {
+        for link in ["https://t.me/durov?start=login", "https://t.me/email", "https://t.me/addstickers/login", "https://t.me/proxyme", "https://t.me/socks5bot?start=x", "tg://settings/devices", "tg://resolve?domain=durov&start=login", "tg://privatepost?channel=1234567890&post=5", "https://t.me/c/1234567890/5"] {
             XCTAssertNil(LocalAgentActionDispatcher.appLinkProblem(link), link)
             XCTAssertNil(LocalAgentActionDispatcher.chatAppLinkProblem(link), link)
         }

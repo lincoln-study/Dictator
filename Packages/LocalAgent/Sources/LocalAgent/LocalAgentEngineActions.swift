@@ -667,7 +667,11 @@ extension LocalAgentActionDispatcher {
         if unreadableAppLink(forms) {
             return "unreadable"
         }
-        return parsedAppLinks(forms).lazy.compactMap { blockedAppLink($0) }.first
+        return (parsedAppLinks(forms) + parsedAppLinks(forms.compactMap(appCommandForm))).lazy.compactMap { blockedAppLink($0) }.first
+    }
+
+    static func appCommandForm(_ form: String) -> String? {
+        return telegramWebPath(form).map { "tg://" + form[$0.startIndex...].drop { $0 == "/" } }
     }
 
     static func blockedAppLinkText(_ lower: String) -> String? {
