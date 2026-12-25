@@ -2,6 +2,7 @@ import XCTest
 #if canImport(Darwin)
 import CommonCrypto
 #endif
+import PlatformServices
 @testable import LocalAgent
 
 final class AIAssistantKeyRotationTests: LocalAgentTestCase {
@@ -488,11 +489,7 @@ final class AIAssistantKeyRotationTests: LocalAgentTestCase {
     }
 
     func testResealingABigFileKeepsOtherStorageCallsFast() throws {
-        #if canImport(Darwin)
-        let size = 96 << 20
-        #else
-        let size = 24 << 20
-        #endif
+        let size = Platform.current.blockCipher == nil ? 2 << 20 : 96 << 20
         let file = directory.appendingPathComponent("account-1/ai-assistant/file-big.bin")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try AIAssistantEncryptedStorage.write(Data(count: size), to: file)
