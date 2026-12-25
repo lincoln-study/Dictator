@@ -1,5 +1,10 @@
 import Foundation
 import PlatformServices
+#if os(macOS)
+import CoreAudio
+import AudioToolbox
+import AVFoundation
+#endif
 
 public typealias AIAssistantCallRecorderError = PlatformCallSoundError
 
@@ -75,7 +80,16 @@ public final class AIAssistantCallRecorder {
     public static let outputSampleRate: Double = 16000
 
     public static var isSupported: Bool {
-        return Platform.current.callSound.isSupported
+        return systemSound.isSupported
+    }
+
+    private static var systemSound: PlatformCallSound {
+        #if os(macOS)
+        if #available(macOS 14.2, *) {
+            return TapCallSound()
+        }
+        #endif
+        return Platform.current.callSound
     }
 
     public let directory: URL
@@ -99,10 +113,10 @@ public final class AIAssistantCallRecorder {
     private var blockMic: Float = 0
     private var blockRemote: Float = 0
 
-    public init(directory: URL, chunkSeconds: Double = 120, callSound: PlatformCallSound = Platform.current.callSound) {
+    public init(directory: URL, chunkSeconds: Double = 120, callSound: PlatformCallSound? = nil) {
         self.directory = directory
         self.chunkSeconds = chunkSeconds
-        self.callSound = callSound
+        self.callSound = callSound ?? AIAssistantCallRecorder.systemSound
     }
 
     public var micEnabled: Bool {
@@ -285,3 +299,158 @@ public final class AIAssistantCallRecorder {
         return data
     }
 }
+
+#if os(macOS)
+@available(macOS 14.2, *)
+private final class TapCallSound: PlatformCallSound {
+    let isSupported = true
+
+    func makeTap(queue: DispatchQueue, includesMicrophone: @escaping () -> Bool, handler: @escaping ([PlatformCallStream]) -> Void) throws -> PlatformCallTap {
+        return try TapSession(queue: queue) { buffers, tapIndex in
+            let micEnabled = includesMicrophone()
+            handler(buffers.enumerated().compactMap { index, buffer -> PlatformCallStream? in
+                guard let data = buffer.mData, buffer.mNumberChannels > 0, index == tapIndex || micEnabled else {
+                    return nil
+                }
+                let channels = Int(buffer.mNumberChannels)
+                let count = Int(buffer.mDataByteSize) / (MemoryLayout<Float>.size * channels)
+                let samples = data.assumingMemoryBound(to: Float.self)
+                return PlatformCallStream(samples: (0 ..< count * channels).map { samples[$0] }, channels: channels, isRemote: index == tapIndex)
+            })
+        }
+    }
+}
+
+@available(macOS 14.2, *)
+private final class TapSession: PlatformCallTap {
+    let sampleRate: Double
+    private var tapID = AudioObjectID(kAudioObjectUnknown)
+    private var aggregateID = AudioObjectID(kAudioObjectUnknown)
+    private var procID: AudioDeviceIOProcID?
+    private let queue: DispatchQueue
+    private let consume: (UnsafeMutableAudioBufferListPointer, Int) -> Void
+    private var tapIndex = 0
+
+    init(queue: DispatchQueue, consume: @escaping (UnsafeMutableAudioBufferListPointer, Int) -> Void) throws {
+        self.queue = queue
+        self.consume = consume
+        let process = try TapSession.processObject(pid: getpid())
+        let description = CATapDescription(stereoMixdownOfProcesses: [process])
+        description.uuid = UUID()
+        description.muteBehavior = .unmuted
+        description.isPrivate = true
+        description.name = "Telegram AI call listener"
+        var tap = AudioObjectID(kAudioObjectUnknown)
+        try TapSession.check(AudioHardwareCreateProcessTap(description, &tap), "create the process tap")
+        tapID = tap
+
+        let outputUID = try TapSession.defaultDeviceUID(kAudioHardwarePropertyDefaultSystemOutputDevice)
+        let inputUID = try? TapSession.defaultDeviceUID(kAudioHardwarePropertyDefaultInputDevice)
+        var subdevices: [[String: Any]] = [[kAudioSubDeviceUIDKey: outputUID]]
+        if let inputUID, inputUID != outputUID {
+            subdevices.append([kAudioSubDeviceUIDKey: inputUID])
+        }
+        let aggregate: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "Telegram AI Call Listener",
+            kAudioAggregateDeviceUIDKey: UUID().uuidString,
+            kAudioAggregateDeviceMainSubDeviceKey: outputUID,
+            kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceIsStackedKey: false,
+            kAudioAggregateDeviceTapAutoStartKey: true,
+            kAudioAggregateDeviceSubDeviceListKey: subdevices,
+            kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: description.uuid.uuidString]],
+        ]
+        var device = AudioObjectID(kAudioObjectUnknown)
+        do {
+            try TapSession.check(AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &device), "create the aggregate device")
+        } catch {
+            AudioHardwareDestroyProcessTap(tap)
+            throw error
+        }
+        aggregateID = device
+        sampleRate = (try? TapSession.read(device, kAudioDevicePropertyNominalSampleRate, Float64(0))) ?? 48000
+        tapIndex = max(0, TapSession.inputStreamCount(device) - 1)
+    }
+
+    func start() throws {
+        let consume = self.consume
+        let tapIndex = self.tapIndex
+        var proc: AudioDeviceIOProcID?
+        try TapSession.check(AudioDeviceCreateIOProcIDWithBlock(&proc, aggregateID, queue) { _, input, _, _, _ in
+            consume(UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)), tapIndex)
+        }, "create the audio callback")
+        procID = proc
+        try TapSession.check(AudioDeviceStart(aggregateID, proc), "start recording")
+    }
+
+    func stop() {
+        if let procID {
+            AudioDeviceStop(aggregateID, procID)
+            AudioDeviceDestroyIOProcID(aggregateID, procID)
+            self.procID = nil
+        }
+        if aggregateID != kAudioObjectUnknown {
+            AudioHardwareDestroyAggregateDevice(aggregateID)
+            aggregateID = AudioObjectID(kAudioObjectUnknown)
+        }
+        if tapID != kAudioObjectUnknown {
+            AudioHardwareDestroyProcessTap(tapID)
+            tapID = AudioObjectID(kAudioObjectUnknown)
+        }
+    }
+
+    deinit {
+        stop()
+    }
+
+    static func check(_ status: OSStatus, _ what: String) throws {
+        guard status == noErr else {
+            throw AIAssistantCallRecorderError.coreAudio(what, status)
+        }
+    }
+
+    static func processObject(pid: pid_t) throws -> AudioObjectID {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var pid = pid
+        var object = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        try check(AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, UInt32(MemoryLayout<pid_t>.size), &pid, &size, &object), "find Telegram's audio process")
+        guard object != kAudioObjectUnknown else {
+            throw AIAssistantCallRecorderError.coreAudio("find Telegram's audio process", -1)
+        }
+        return object
+    }
+
+    static func read<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: T) throws -> T {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var value = initial
+        var size = UInt32(MemoryLayout<T>.size)
+        try check(AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value), "read an audio property")
+        return value
+    }
+
+    static func defaultDeviceUID(_ selector: AudioObjectPropertySelector) throws -> String {
+        let device = try read(AudioObjectID(kAudioObjectSystemObject), selector, AudioObjectID(kAudioObjectUnknown))
+        guard device != kAudioObjectUnknown else {
+            throw AIAssistantCallRecorderError.coreAudio("find the audio device", -1)
+        }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceUID, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var uid: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        try check(AudioObjectGetPropertyData(device, &address, 0, nil, &size, &uid), "read the device id")
+        guard let value = uid?.takeRetainedValue() else {
+            throw AIAssistantCallRecorderError.coreAudio("read the device id", -1)
+        }
+        return value as String
+    }
+
+    static func inputStreamCount(_ device: AudioObjectID) -> Int {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams, mScope: kAudioObjectPropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr else {
+            return 0
+        }
+        return Int(size) / MemoryLayout<AudioStreamID>.size
+    }
+}
+#endif
